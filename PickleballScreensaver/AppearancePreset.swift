@@ -46,9 +46,13 @@ enum AppearancePreset: String, CaseIterable {
     /// The preset actually drawn on `date`. Holiday Auto wears each holiday for
     /// its whole month and is Classic the rest of the year; every other preset
     /// is itself.
+    /// The months are Gregorian whatever the user's preferred calendar; only
+    /// `calendar`'s time zone is used, so the switch happens at local midnight.
     func resolved(on date: Date, calendar: Calendar) -> AppearancePreset {
         guard self == .holidayAuto else { return self }
-        switch calendar.component(.month, from: date) {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        switch gregorian.component(.month, from: date) {
         case 2: return .valentines
         case 7: return .fourthOfJuly
         case 10: return .halloween

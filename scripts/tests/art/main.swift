@@ -64,6 +64,20 @@ for preset in AppearancePreset.allCases where preset != .holidayAuto {
     check(preset.resolved(on: day(2026, 10, 3), calendar: utc) == preset, "\(preset) resolved to another look")
 }
 check(AppearancePreset.allCases.compactMap(\.holiday).count == Holiday.allCases.count, "Holiday mapping incomplete")
+// The month table is Gregorian even when the user's preferred calendar is not
+for identifier in [Calendar.Identifier.hebrew, .islamicUmmAlQura, .chinese] {
+    var other = Calendar(identifier: identifier)
+    other.timeZone = utc.timeZone
+    check(AppearancePreset.holidayAuto.resolved(on: day(2026, 12, 15), calendar: other) == .christmas,
+          "\(identifier) calendar lost Christmas")
+    check(AppearancePreset.holidayAuto.resolved(on: day(2026, 3, 15), calendar: other) == .classic,
+          "\(identifier) calendar picked a holiday in March")
+}
+// The month boundary follows the calendar's time zone
+var tokyo = utc
+tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+check(AppearancePreset.holidayAuto.resolved(on: day(2026, 11, 30, 20), calendar: tokyo) == .christmas,
+      "Holiday Auto ignored the local time zone")
 
 // Holiday effects: bounded, deduplicated, resettable, and draw without mutating
 let festive = HolidayEffects()
@@ -89,6 +103,12 @@ for h in Holiday.allCases {
     let still = festive.time
     festive.update(holiday: h, frame: frame(601), dt: 1 / 30, animate: false)
     check(festive.time == still, "Reduce motion advanced \(h) decor")
+    // Finished rallies under Reduce motion must not add frozen finale shells
+    let frozen = festive.fireworks.map(\.age)
+    for n in 602...640 {
+        festive.update(holiday: h, frame: frame(n, live: n.isMultiple(of: 2)), dt: 1 / 30, animate: false)
+    }
+    check(festive.fireworks.map(\.age) == frozen, "Reduce motion changed \(h) fireworks")
     let draw: (CGContext) -> Void = { ctx in
         festive.drawSky(ctx, holiday: h, bounds: CGRect(x: 0, y: 0, width: 320, height: 180))
         festive.drawCourtDecor(ctx, holiday: h, project: { CGPoint(x: 80 + $0.x * 100, y: 20 + $0.z * 130 + $0.y * 60) })
