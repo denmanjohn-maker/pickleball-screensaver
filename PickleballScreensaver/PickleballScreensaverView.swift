@@ -53,8 +53,8 @@ class PickleballScreensaverView: ScreenSaverView {
     var lobProb:         CGFloat { get { engine.lobProb }         set { engine.lobProb = newValue } }
     var runAroundProb:   CGFloat { get { engine.runAroundProb }   set { engine.runAroundProb = newValue } }
     var simStats: ((String) -> Void)? { get { engine.statsSink } set { engine.statsSink = newValue } }
-    func reseed(_ seed: UInt64) { engine.reseed(seed); art.reset() }
-    func setFormat(_ f: GameFormat) { engine.setFormat(f); art.reset() }
+    func reseed(_ seed: UInt64) { engine.reseed(seed); art.reset(); reveal.reset() }
+    func setFormat(_ f: GameFormat) { engine.setFormat(f); art.reset(); reveal.reset() }
 
     // Camera — 10 ft behind the near-left court corner (on the center-corner diagonal,
     // extended), looking down 45° at the court center
@@ -73,6 +73,12 @@ class PickleballScreensaverView: ScreenSaverView {
     private let art = ArtEffects()
     private var artFrameNumber = 0
 
+    // Picture Reveal: hidden photo uncovered by the ball's ground track
+    private let reveal = PictureReveal()
+    private var pictureProvider: PictureProvider?
+    /// Harness override for the bundled stand-in photo (no network in previews).
+    var previewPicture: CGImage?
+
     // Every drawing color comes from the active appearance's palette.
     private var theme: Theme = .classic
 
@@ -81,6 +87,9 @@ class PickleballScreensaverView: ScreenSaverView {
         appearancePreset = preset
         theme = preset.theme
         art.reset()
+        reveal.reset()
+        // Photos are downloaded only by the full-screen saver, never previews.
+        pictureProvider = preset == .pictureReveal && !isPreview ? PictureProvider() : nil
         ghosts.removeAll()
         bgScaledCache = nil       // wallpaper participation differs per theme
         tintedPaddleCache.removeAll()
@@ -333,6 +342,7 @@ class PickleballScreensaverView: ScreenSaverView {
         // Overlay content keeps updating even during the fault pause
         weatherProvider?.updateIfNeeded()
         tournamentProvider?.updateIfNeeded()
+        pictureProvider?.updateIfNeeded()
 
         tournamentCycleTimer += dt
         if tournamentCycleTimer >= tournamentPageInterval {
@@ -347,7 +357,8 @@ class PickleballScreensaverView: ScreenSaverView {
     }
 
     private func updateArt(dt: CGFloat) {
-        guard appearancePreset == .livingCourt || appearancePreset == .rallyPainting else { return }
+        guard appearancePreset == .livingCourt || appearancePreset == .rallyPainting
+              || appearancePreset == .pictureReveal else { return }
         artFrameNumber += 1
         let events: [ArtEvent] = engine.frameEvents.map {
             switch $0 {
@@ -355,10 +366,20 @@ class PickleballScreensaverView: ScreenSaverView {
             case .bounce(let point): return .bounce(point)
             }
         }
-        art.update(preset: appearancePreset,
-                   frame: ArtFrame(number: artFrameNumber, events: events, ball: engine.ball,
-                                   live: engine.phase != .dead && engine.phase != .betweenPoints,
-                                   games: engine.nearGames + engine.farGames), dt: dt)
+        let frame = ArtFrame(number: artFrameNumber, events: events, ball: engine.ball,
+                             live: engine.phase != .dead && engine.phase != .betweenPoints,
+                             games: engine.nearGames + engine.farGames)
+        guard appearancePreset == .pictureReveal else {
+            art.update(preset: appearancePreset, frame: frame, dt: dt)
+            return
+        }
+        if reveal.photo == nil, let standIn = previewPicture ?? Self.backgroundImage {
+            reveal.offer(standIn, isFallback: true)
+        }
+        if reveal.wantsPhoto, let downloaded = pictureProvider?.takeNext() {
+            reveal.offer(downloaded)
+        }
+        reveal.update(frame: frame, dt: dt)
     }
 
     private func drawContactHalos(ctx: CGContext, behindNet: Bool) {
@@ -717,6 +738,9 @@ class PickleballScreensaverView: ScreenSaverView {
 
         if appearancePreset == .inkPaper {
             ArtTextures.drawCourt(ctx, theme: theme, project: proj)
+        } else if appearancePreset == .pictureReveal {
+            reveal.draw(ctx, corners: [proj(-1, 0, 0), proj(1, 0, 0), proj(1, 1, 0), proj(-1, 1, 0)],
+                        scale: window?.backingScaleFactor ?? 2)
         } else {
             art.drawFloor(ctx, preset: appearancePreset, theme: theme, project: proj,
                           courtCorners: [proj(-1, 0, 0), proj(1, 0, 0), proj(1, 1, 0), proj(-1, 1, 0)])

@@ -7,6 +7,7 @@ enum AppearancePreset: String, CaseIterable {
     case rallyPainting = "rally-painting"
     case sunFadedRecLeague = "sun-faded-rec-league"
     case saturdayBroadcast = "saturday-broadcast"
+    case pictureReveal = "picture-reveal"
 
     var title: String {
         switch self {
@@ -17,6 +18,7 @@ enum AppearancePreset: String, CaseIterable {
         case .rallyPainting: return "Rally Painting"
         case .sunFadedRecLeague: return "Sun-Faded Rec League"
         case .saturdayBroadcast: return "Saturday Broadcast"
+        case .pictureReveal: return "Picture Reveal"
         }
     }
 
@@ -116,6 +118,24 @@ enum AppearancePreset: String, CaseIterable {
             t.accent = NSColor(calibratedRed: 1, green: 0.57, blue: 0.22, alpha: 1)
             t.teamA = NSColor(calibratedRed: 0.23, green: 0.83, blue: 0.84, alpha: 1)
             t.teamB = NSColor(calibratedRed: 0.98, green: 0.38, blue: 0.30, alpha: 1)
+            return t
+        case .pictureReveal:
+            // Silver scratch-card cover; the ball erases it to show a photo.
+            var t = Theme.classic
+            t.courtSurface = color(0.56, 0.58, 0.61)
+            t.serviceBox = color(0.50, 0.52, 0.56)
+            t.courtLine = color(0.97, 0.97, 0.95, 0.92)
+            t.grainRow = color(1, 1, 1, 0.06)
+            t.grainCol = color(0.10, 0.11, 0.13, 0.05)
+            t.netMesh = color(0.06, 0.07, 0.09, 0.42)
+            t.netStrand = color(0.85, 0.86, 0.88, 0.40)
+            t.netTape = color(0.97, 0.97, 0.95, 0.95)
+            t.netPost = color(0.12, 0.13, 0.15)
+            t.backgroundBase = color(0.07, 0.08, 0.10)
+            t.usesBackgroundImage = false
+            t.backgroundGlowInner = color(0.22, 0.24, 0.28, 0.45)
+            t.backgroundGlowOuter = color(0.07, 0.08, 0.10, 0)
+            t.accent = NSColor(calibratedRed: 0.98, green: 0.78, blue: 0.30, alpha: 1)
             return t
         }
     }
