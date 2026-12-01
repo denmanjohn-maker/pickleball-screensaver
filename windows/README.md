@@ -246,8 +246,11 @@ install/repair/synthetic upgrade/uninstall all passed, including owned quoted
 selection removal, alternative selection/unowned-file preservation and no
 automatic selection or policy changes. Downloaded native screenshots were
 visually inspected for all five appearances and synthetic provider cards.
-The two retro appearances added in 1.7 extend the native image-fixture matrix;
-the historical run above predates them.
+The two retro appearances added in 1.7 and the four holiday appearances
+(Love Match, Haunted Court, Candy Cane Classic, Star-Spangled Smash) extend the
+native image-fixture matrix, which also checks that Holiday Auto renders Classic
+in January and Candy Cane Classic in December; the historical run above
+predates them.
 These results do not substitute for the desktop/signing gates below.
 
 `windows-2025` is an **x64 Windows Server** runner, not Windows 11 desktop

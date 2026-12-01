@@ -91,7 +91,12 @@ public sealed class ConfigureWindow : Window
             ["ink-and-paper"] = "Ink-and-paper",
             ["rally-painting"] = "Rally Painting",
             ["sun-faded-rec-league"] = "Sun-Faded Rec League",
-            ["saturday-broadcast"] = "Saturday Broadcast"
+            ["saturday-broadcast"] = "Saturday Broadcast",
+            ["valentines"] = "Love Match",
+            ["halloween"] = "Haunted Court",
+            ["christmas"] = "Candy Cane Classic",
+            ["fourth-of-july"] = "Star-Spangled Smash",
+            [Appearances.HolidayAuto] = "Holiday Auto"
         };
         var box = new ComboBox
         {

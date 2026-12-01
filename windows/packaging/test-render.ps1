@@ -3,7 +3,9 @@ $ErrorActionPreference='Stop'
 New-Item -ItemType Directory -Force $Output | Out-Null
 $arguments=@('--project',(Join-Path $PSScriptRoot '../tools/Pickleball.Preview'),'-c','Release','--')
 $hashes=@{}
-foreach($preset in @('classic','blacklight','living-court','ink-and-paper','rally-painting','sun-faded-rec-league','saturday-broadcast')) {
+$presets=@('classic','blacklight','living-court','ink-and-paper','rally-painting','sun-faded-rec-league','saturday-broadcast',
+    'valentines','halloween','christmas','fourth-of-july')
+foreach($preset in $presets) {
     foreach($format in @('singles','doubles')) {
         $path=Join-Path $Output "$preset-$format.png"
         $frame=if($format -eq 'singles'){800}else{910}
@@ -14,9 +16,20 @@ foreach($preset in @('classic','blacklight','living-court','ink-and-paper','rall
     }
 }
 foreach($format in @('singles','doubles')){
-    if(@($hashes.GetEnumerator() | Where-Object {$_.Key.EndsWith("-$format")} | ForEach-Object {$_.Value} | Sort-Object -Unique).Count -ne 7){
+    if(@($hashes.GetEnumerator() | Where-Object {$_.Key.EndsWith("-$format")} | ForEach-Object {$_.Value} | Sort-Object -Unique).Count -ne $presets.Count){
         throw 'Appearances must render distinct geometry/effects'
     }
+}
+# Holiday Auto must draw exactly the month's look: Classic in January, Candy Cane Classic in December.
+foreach($case in @(@('2026-01-01T12:00:00.0000000+00:00','classic'),@('2026-12-15T12:00:00.0000000+00:00','christmas'))) {
+    $pair=@()
+    foreach($preset in @('holiday-auto',$case[1])) {
+        $path=Join-Path $Output "auto-$($case[1])-$preset.png"
+        dotnet run @arguments $path 910 42 1280x720 $case[0] $preset doubles slow
+        if($LASTEXITCODE -ne 0){throw 'Holiday Auto export failed'}
+        $pair+=(Get-FileHash $path).Hash
+    }
+    if($pair[0] -ne $pair[1]){throw "Holiday Auto must match $($case[1]) on $($case[0])"}
 }
 foreach($motion in @('standard','slow','still','reduced')) {
     foreach($size in @('1080x1920','3840x2160','5120x1440')) {
@@ -33,4 +46,4 @@ foreach($mode in @('widgets','widgets-metric')){
     if($LASTEXITCODE -ne 0){throw 'Offline widget fixture export failed'}
 }
 if((Get-FileHash (Join-Path $Output 'replay-a.png')).Hash -ne (Get-FileHash (Join-Path $Output 'replay-b.png')).Hash){throw 'Seeded PNG replay differs'}
-Write-Host 'PASS: seven distinct appearances, both formats, mixed viewport shapes, all motion modes, exact offline replay.'
+Write-Host 'PASS: eleven distinct appearances, Holiday Auto month resolution, both formats, mixed viewport shapes, all motion modes, exact offline replay.'
