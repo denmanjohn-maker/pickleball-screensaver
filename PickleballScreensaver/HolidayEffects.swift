@@ -1,0 +1,943 @@
+import AppKit
+
+// MARK: - Holiday appearances
+// Love Match, Haunted Court, Candy Cane Classic and Star-Spangled Smash share
+// one effects layer: sky decor behind the court, court decals, net
+// decorations, floor bursts at live impacts, and a costume for the ball and
+// its trail. Like ArtEffects it only reads the engine's ordered frame events,
+// and all of its randomness comes from its own seeded generator, so every
+// holiday plays exactly the same rallies as Classic.
+
+enum Holiday: String, CaseIterable {
+    case valentines, halloween, christmas, fourthOfJuly
+}
+
+/// SplitMix64: deterministic decor randomness, independent of the rally RNG.
+struct HolidayRNG {
+    private(set) var state: UInt64
+    init(seed: UInt64) { state = seed }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+
+    mutating func unit() -> CGFloat { CGFloat(next() >> 11) / CGFloat(UInt64(1) << 53) }
+    mutating func range(_ lo: CGFloat, _ hi: CGFloat) -> CGFloat { lo + (hi - lo) * unit() }
+}
+
+/// Stable value in 0..<1 per index, for decor that must hold still between frames.
+func holidayHash(_ i: Int, _ salt: Int) -> CGFloat {
+    var rng = HolidayRNG(seed: UInt64(truncatingIfNeeded: i &* 7919 &+ salt &* 104_729 &+ 17))
+    return rng.unit()
+}
+
+struct SkyParticle {
+    var x: CGFloat, y: CGFloat       // fractions of the view (y up)
+    var vx: CGFloat, vy: CGFloat     // fractions per second
+    var size: CGFloat                // fraction of the view height
+    var phase: CGFloat
+    var tint: Int
+}
+
+struct Firework {
+    let x: CGFloat
+    let burstY: CGFloat
+    let fuse: CGFloat                // seconds rising before the burst
+    let radius: CGFloat              // fraction of the view height
+    let tint: Int
+    let sparks: Int
+    var age: CGFloat = 0
+
+    static let bloom: CGFloat = 1.8
+    var finished: Bool { age >= fuse + Self.bloom }
+}
+
+struct HolidayBurst {
+    let position: Vec3
+    let facing: CGFloat
+    let bounce: Bool
+    let spin: CGFloat
+    var age: CGFloat = 0
+}
+
+struct HolidayTrailPoint {
+    let point: CGPoint
+    let radius: CGFloat
+    let frac: CGFloat
+    let index: Int
+}
+
+final class HolidayEffects {
+    static let maxSky = 48
+    static let maxFireworks = 8
+    static let maxBursts = 24
+    static let burstDuration: CGFloat = 1.4
+    private static let seed: UInt64 = 0x5011_DA75
+
+    private(set) var sky: [SkyParticle] = []
+    private(set) var fireworks: [Firework] = []
+    private(set) var bursts: [HolidayBurst] = []
+    private(set) var time: CGFloat = 0
+    private var rng = HolidayRNG(seed: HolidayEffects.seed)
+    private var lastFrame: Int?
+    private var lastLive: Bool?
+    private var fireworkTimer: CGFloat = 0.4
+    private var skyHoliday: Holiday?
+
+    func reset() {
+        sky.removeAll()
+        fireworks.removeAll()
+        bursts.removeAll()
+        time = 0
+        rng = HolidayRNG(seed: Self.seed)
+        lastFrame = nil
+        lastLive = nil
+        fireworkTimer = 0.4
+        skyHoliday = nil
+    }
+
+    // MARK: Update
+
+    /// Adapts one display step. `animate` is false under Reduce motion: the
+    /// sky holds still, but impacts still mark the court.
+    func update(holiday: Holiday, frame: ArtFrame, dt: CGFloat, animate: Bool) {
+        guard lastFrame != frame.number else { return }
+        lastFrame = frame.number
+        if skyHoliday != holiday {
+            skyHoliday = holiday
+            sky.removeAll()
+            fireworks.removeAll()
+            prefillSky(holiday)
+        }
+
+        for i in bursts.indices { bursts[i].age += dt }
+        bursts.removeAll { $0.age >= Self.burstDuration }
+        for event in frame.events {
+            switch event {
+            case .contact(let position, let facing): addBurst(position, facing: facing, bounce: false)
+            case .bounce(let position): addBurst(position, facing: 0, bounce: true)
+            }
+        }
+        // Every finished rally gets a finale shell
+        if holiday == .fourthOfJuly, lastLive == true, !frame.live {
+            launchFirework(big: true)
+        }
+        lastLive = frame.live
+
+        guard animate, dt > 0 else { return }
+        time += dt
+        for i in sky.indices {
+            sky[i].x += sky[i].vx * dt
+            sky[i].y += sky[i].vy * dt
+        }
+        sky.removeAll { $0.x < -0.15 || $0.x > 1.15 || $0.y < -0.12 || $0.y > 1.12 }
+        while sky.count < min(Self.maxSky, targetCount(holiday)) {
+            sky.append(makeParticle(holiday, entering: true))
+        }
+        if holiday == .fourthOfJuly {
+            for i in fireworks.indices { fireworks[i].age += dt }
+            fireworks.removeAll { $0.finished }
+            fireworkTimer -= dt
+            if fireworkTimer <= 0 {
+                fireworkTimer = rng.range(0.9, 2.2)
+                launchFirework(big: false)
+            }
+        }
+    }
+
+    private func addBurst(_ position: Vec3, facing: CGFloat, bounce: Bool) {
+        bursts.append(HolidayBurst(position: position, facing: facing, bounce: bounce,
+                                   spin: rng.range(0, .pi * 2)))
+        if bursts.count > Self.maxBursts { bursts.removeFirst() }
+    }
+
+    private func targetCount(_ holiday: Holiday) -> Int {
+        switch holiday {
+        case .valentines: return 16
+        case .halloween: return 5
+        case .christmas: return 44
+        case .fourthOfJuly: return 0
+        }
+    }
+
+    private func prefillSky(_ holiday: Holiday) {
+        for _ in 0..<targetCount(holiday) { sky.append(makeParticle(holiday, entering: false)) }
+        if holiday == .fourthOfJuly {
+            // Open on a sky that is already celebrating
+            launchFirework(big: false)
+            fireworks[fireworks.count - 1].age = fireworks[fireworks.count - 1].fuse + 0.35
+            launchFirework(big: false)
+            fireworks[fireworks.count - 1].age = fireworks[fireworks.count - 1].fuse * 0.5
+        }
+    }
+
+    private func makeParticle(_ holiday: Holiday, entering: Bool) -> SkyParticle {
+        switch holiday {
+        case .valentines:
+            return SkyParticle(x: rng.range(0, 1), y: entering ? -0.08 : rng.range(0, 1),
+                               vx: 0, vy: rng.range(0.025, 0.055), size: rng.range(0.012, 0.032),
+                               phase: rng.range(0, .pi * 2), tint: Int(rng.unit() * 3))
+        case .halloween:
+            let leftward = rng.unit() < 0.5
+            let speed = rng.range(0.04, 0.08)
+            return SkyParticle(x: entering ? (leftward ? 1.1 : -0.1) : rng.range(0.3, 1),
+                               y: rng.range(0.62, 0.95), vx: leftward ? -speed : speed,
+                               vy: rng.range(-0.006, 0.006), size: rng.range(0.018, 0.034),
+                               phase: rng.range(0, .pi * 2), tint: 0)
+        case .christmas:
+            return SkyParticle(x: rng.range(-0.05, 1), y: entering ? 1.08 : rng.range(0, 1),
+                               vx: rng.range(0.004, 0.016), vy: -rng.range(0.03, 0.07),
+                               size: rng.range(0.002, 0.006), phase: rng.range(0, .pi * 2), tint: 0)
+        case .fourthOfJuly:
+            return SkyParticle(x: 0, y: 0, vx: 0, vy: 0, size: 0, phase: 0, tint: 0)
+        }
+    }
+
+    private func launchFirework(big: Bool) {
+        if fireworks.count >= Self.maxFireworks { fireworks.removeFirst() }
+        fireworks.append(Firework(x: big ? rng.range(0.55, 0.80) : rng.range(0.34, 0.96),
+                                  burstY: big ? rng.range(0.72, 0.86) : rng.range(0.62, 0.92),
+                                  fuse: big ? 0.5 : rng.range(0.7, 1.1),
+                                  radius: big ? 0.20 : rng.range(0.07, 0.13),
+                                  tint: min(3, Int(rng.unit() * 4)),
+                                  sparks: big ? 36 : 22))
+    }
+
+    // MARK: Palette helpers
+
+    private func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor {
+        CGColor(red: r, green: g, blue: b, alpha: a)
+    }
+
+    private func fireworkColor(_ tint: Int, _ alpha: CGFloat) -> CGColor {
+        switch tint % 4 {
+        case 0: return rgb(1, 0.25, 0.28, alpha)
+        case 1: return rgb(1, 1, 1, alpha)
+        case 2: return rgb(0.38, 0.58, 1, alpha)
+        default: return rgb(1, 0.85, 0.35, alpha)
+        }
+    }
+
+    private func patriot(_ i: Int, _ alpha: CGFloat) -> CGColor {
+        [rgb(1, 0.22, 0.25, alpha), rgb(1, 1, 1, alpha), rgb(0.35, 0.55, 1, alpha)][((i % 3) + 3) % 3]
+    }
+
+    // MARK: Shapes
+
+    /// Heart centered on `center`; `size` is its half-width.
+    static func heartPath(center: CGPoint, size: CGFloat, rotation: CGFloat = 0) -> CGPath {
+        let t = CGAffineTransform(translationX: center.x, y: center.y)
+            .rotated(by: rotation).scaledBy(x: size, y: size)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 0, y: -0.9), transform: t)
+        path.addCurve(to: CGPoint(x: -1, y: 0.25), control1: CGPoint(x: -0.55, y: -0.45),
+                      control2: CGPoint(x: -1, y: -0.2), transform: t)
+        path.addCurve(to: CGPoint(x: 0, y: 0.55), control1: CGPoint(x: -1, y: 0.85),
+                      control2: CGPoint(x: -0.2, y: 1.0), transform: t)
+        path.addCurve(to: CGPoint(x: 1, y: 0.25), control1: CGPoint(x: 0.2, y: 1.0),
+                      control2: CGPoint(x: 1, y: 0.85), transform: t)
+        path.addCurve(to: CGPoint(x: 0, y: -0.9), control1: CGPoint(x: 1, y: -0.2),
+                      control2: CGPoint(x: 0.55, y: -0.45), transform: t)
+        path.closeSubpath()
+        return path
+    }
+
+    /// Star with `points` tips (4 = sparkle, 5 = flag star) in screen space.
+    static func starPath(center: CGPoint, radius: CGFloat, points: Int, inner: CGFloat,
+                         rotation: CGFloat = 0) -> CGPath {
+        let path = CGMutablePath()
+        for i in 0..<(points * 2) {
+            let a = rotation + .pi / 2 + CGFloat(i) * .pi / CGFloat(points)
+            let r = i.isMultiple(of: 2) ? radius : radius * inner
+            let p = CGPoint(x: center.x + cos(a) * r, y: center.y + sin(a) * r)
+            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    /// A closed outline given in feet around a court-space center, projected.
+    private func courtShape(_ project: (Vec3) -> CGPoint, center: Vec3,
+                            _ feet: [(CGFloat, CGFloat)], height: CGFloat = 0) -> CGPath {
+        let path = CGMutablePath()
+        for (i, f) in feet.enumerated() {
+            let p = project(Vec3(x: center.x + f.0 / Court.ftPerX, y: center.y + height,
+                                 z: center.z + f.1 / Court.ftPerZ))
+            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    private func heartFeet(size: CGFloat, flip: Bool = false) -> [(CGFloat, CGFloat)] {
+        (0..<40).map { i -> (CGFloat, CGFloat) in
+            let t = CGFloat(i) / 40 * .pi * 2
+            let u = pow(sin(t), 3)
+            let v = (13 * cos(t) - 5 * cos(2 * t) - 2 * cos(3 * t) - cos(4 * t)) / 16
+            return (u * size, (flip ? -v : v) * size)
+        }
+    }
+
+    private func starFeet(radius: CGFloat, rotation: CGFloat) -> [(CGFloat, CGFloat)] {
+        (0..<10).map { i -> (CGFloat, CGFloat) in
+            let a = rotation + .pi / 2 + CGFloat(i) * .pi / 5
+            let r = i.isMultiple(of: 2) ? radius : radius * 0.42
+            return (cos(a) * r, sin(a) * r)
+        }
+    }
+
+    // MARK: Sky (behind the court and the widget rail)
+
+    func drawSky(_ ctx: CGContext, holiday: Holiday, bounds: CGRect) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        let w = bounds.width, h = bounds.height
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: bounds.minX + x * w, y: bounds.minY + y * h) }
+
+        switch holiday {
+        case .valentines:
+            // Soft bokeh, then hearts drifting up on a breeze
+            for i in 0..<14 {
+                let c = pt(holidayHash(i, 31), 0.15 + 0.85 * holidayHash(i, 32))
+                let r = h * (0.03 + 0.06 * holidayHash(i, 33))
+                let a = 0.05 + 0.04 * sin(time * 0.6 + CGFloat(i))
+                ctx.setFillColor(rgb(1, 0.55, 0.75, a))
+                ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+            }
+            for p in sky {
+                let c = pt(p.x + sin(time * 1.2 + p.phase) * 0.012, p.y)
+                let colors = [rgb(1, 0.25, 0.45, 0.55), rgb(1, 0.60, 0.78, 0.50), rgb(0.95, 0.08, 0.22, 0.50)]
+                ctx.setFillColor(colors[p.tint % 3])
+                ctx.addPath(Self.heartPath(center: c, size: p.size * h, rotation: sin(time + p.phase) * 0.3))
+                ctx.fillPath()
+            }
+        case .halloween:
+            drawStars(ctx, count: 40, pt: pt, scale: h)
+            // Harvest moon with a halo and craters
+            let moon = pt(0.84, 0.80), mr = h * 0.085
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: mr * 1.2, color: rgb(1, 0.85, 0.55, 0.9))
+            ctx.setFillColor(rgb(1, 0.92, 0.70))
+            ctx.fillEllipse(in: CGRect(x: moon.x - mr, y: moon.y - mr, width: mr * 2, height: mr * 2))
+            ctx.restoreGState()
+            ctx.setFillColor(rgb(0.85, 0.72, 0.48, 0.55))
+            for (dx, dy, cr) in [(-0.35, 0.25, 0.18), (0.30, -0.20, 0.24), (0.05, 0.45, 0.10), (-0.10, -0.40, 0.12)] as [(CGFloat, CGFloat, CGFloat)] {
+                ctx.fillEllipse(in: CGRect(x: moon.x + dx * mr - cr * mr, y: moon.y + dy * mr - cr * mr,
+                                           width: cr * mr * 2, height: cr * mr * 2))
+            }
+            for p in sky { drawBat(ctx, center: pt(p.x, p.y + sin(time * 2 + p.phase) * 0.01),
+                                   size: p.size * h, flap: sin(time * 11 + p.phase), facingRight: p.vx > 0) }
+            // Low green fog along the floor
+            if let fog = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                    colors: [rgb(0.40, 1, 0.45, 0.16), rgb(0.40, 1, 0.45, 0)] as CFArray,
+                                    locations: [0, 1]) {
+                ctx.drawLinearGradient(fog, start: pt(0.5, 0), end: pt(0.5, 0.28 + 0.02 * sin(time * 0.5)), options: [])
+            }
+        case .christmas:
+            drawStars(ctx, count: 30, pt: pt, scale: h)
+            for p in sky {
+                let c = pt(p.x + sin(time * 0.8 + p.phase) * 0.01, p.y)
+                let r = max(1, p.size * h)
+                ctx.setFillColor(rgb(1, 1, 1, 0.55 + 0.35 * holidayHash(Int(p.phase * 100), 5)))
+                ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+            }
+        case .fourthOfJuly:
+            drawStars(ctx, count: 50, pt: pt, scale: h)
+            for f in fireworks { drawFirework(ctx, f, pt: pt, scale: h) }
+        }
+    }
+
+    private func drawStars(_ ctx: CGContext, count: Int, pt: (CGFloat, CGFloat) -> CGPoint, scale: CGFloat) {
+        for i in 0..<count {
+            let c = pt(holidayHash(i, 1), 0.45 + 0.55 * holidayHash(i, 2))
+            let r = scale / 720 * (0.6 + 1.4 * holidayHash(i, 3))
+            let a = 0.35 + 0.3 * sin(time * (1 + 2 * holidayHash(i, 4)) + CGFloat(i))
+            ctx.setFillColor(rgb(1, 1, 0.95, a))
+            ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+        }
+    }
+
+    private func drawBat(_ ctx: CGContext, center c: CGPoint, size s: CGFloat, flap: CGFloat, facingRight: Bool) {
+        ctx.saveGState()
+        ctx.translateBy(x: c.x, y: c.y)
+        if !facingRight { ctx.scaleBy(x: -1, y: 1) }
+        ctx.setFillColor(rgb(0.02, 0.01, 0.03, 0.95))
+        let lift = flap * 0.55
+        for side: CGFloat in [-1, 1] {
+            let wing = CGMutablePath()
+            wing.move(to: CGPoint(x: 0, y: 0))
+            wing.addQuadCurve(to: CGPoint(x: side * s * 1.1, y: s * (0.35 + lift)),
+                              control: CGPoint(x: side * s * 0.5, y: s * (0.55 + lift)))
+            wing.addQuadCurve(to: CGPoint(x: side * s * 0.75, y: s * (0.05 + lift * 0.5)),
+                              control: CGPoint(x: side * s * 0.95, y: s * (0.1 + lift)))
+            wing.addQuadCurve(to: CGPoint(x: side * s * 0.45, y: s * (-0.05 + lift * 0.3)),
+                              control: CGPoint(x: side * s * 0.6, y: s * (0.1 + lift * 0.5)))
+            wing.addQuadCurve(to: CGPoint(x: 0, y: -s * 0.1),
+                              control: CGPoint(x: side * s * 0.25, y: s * 0.05))
+            wing.closeSubpath()
+            ctx.addPath(wing)
+        }
+        ctx.fillPath()
+        ctx.fillEllipse(in: CGRect(x: -s * 0.16, y: -s * 0.22, width: s * 0.32, height: s * 0.4))
+        // Ears
+        ctx.move(to: CGPoint(x: -s * 0.12, y: s * 0.12)); ctx.addLine(to: CGPoint(x: -s * 0.08, y: s * 0.3))
+        ctx.addLine(to: CGPoint(x: -s * 0.02, y: s * 0.14))
+        ctx.move(to: CGPoint(x: s * 0.12, y: s * 0.12)); ctx.addLine(to: CGPoint(x: s * 0.08, y: s * 0.3))
+        ctx.addLine(to: CGPoint(x: s * 0.02, y: s * 0.14))
+        ctx.fillPath()
+        ctx.restoreGState()
+    }
+
+    private func drawFirework(_ ctx: CGContext, _ f: Firework, pt: (CGFloat, CGFloat) -> CGPoint, scale: CGFloat) {
+        if f.age < f.fuse {
+            // Rising shell with a short sparkling tail
+            let k = f.age / f.fuse
+            let y = f.burstY * (1 - (1 - k) * (1 - k))
+            for j in 0..<6 {
+                let ty = y - CGFloat(j) * 0.012
+                guard ty > 0 else { continue }
+                let c = pt(f.x + sin(CGFloat(j) * 2.1 + f.age * 20) * 0.002, ty)
+                let r = scale * 0.0035 * (1 - CGFloat(j) / 7)
+                ctx.setFillColor(rgb(1, 0.85, 0.55, 0.9 - CGFloat(j) * 0.14))
+                ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+            }
+            return
+        }
+        let k = min(1, (f.age - f.fuse) / Firework.bloom)
+        let spread = 1 - (1 - k) * (1 - k) * (1 - k)
+        let fade = 1 - smoothstep((k - 0.35) / 0.65)
+        let center = pt(f.x, f.burstY)
+        let radius = f.radius * scale * spread
+        let droop = scale * 0.05 * k * k
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        if k < 0.25 {
+            // Flash at the moment of the burst
+            let flash = scale * f.radius * 0.5 * (1 - k / 0.25)
+            ctx.setFillColor(rgb(1, 1, 0.9, 0.35 * (1 - k / 0.25)))
+            ctx.fillEllipse(in: CGRect(x: center.x - flash, y: center.y - flash, width: flash * 2, height: flash * 2))
+        }
+        for s in 0..<f.sparks {
+            let a = CGFloat(s) / CGFloat(f.sparks) * .pi * 2 + CGFloat(f.tint)
+            let tip = CGPoint(x: center.x + cos(a) * radius, y: center.y + sin(a) * radius - droop)
+            let tail = CGPoint(x: center.x + cos(a) * radius * 0.72, y: center.y + sin(a) * radius * 0.72 - droop * 0.6)
+            let tint = s.isMultiple(of: 3) ? f.tint + 1 : f.tint
+            ctx.setStrokeColor(fireworkColor(tint, 0.9 * fade))
+            ctx.setLineWidth(max(1, scale * 0.003))
+            ctx.move(to: tail)
+            ctx.addLine(to: tip)
+            ctx.strokePath()
+            let twinkle = 0.5 + 0.5 * sin(f.age * 25 + CGFloat(s))
+            let r = max(0.8, scale * 0.0028) * (0.6 + 0.6 * twinkle)
+            ctx.setFillColor(fireworkColor(tint, fade))
+            ctx.fillEllipse(in: CGRect(x: tip.x - r, y: tip.y - r, width: r * 2, height: r * 2))
+        }
+        ctx.restoreGState()
+    }
+
+    // MARK: Court decals (inside the court clip, under the lines)
+
+    func drawCourtDecor(_ ctx: CGContext, holiday: Holiday, project: (Vec3) -> CGPoint) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        let nearMid = (Court.kitchenNearZ + 0.5) / 2, farMid = (Court.kitchenFarZ + 0.5) / 2
+        switch holiday {
+        case .valentines:
+            for (z, flip) in [(nearMid, false), (farMid, true)] {
+                let heart = courtShape(project, center: Vec3(x: 0, y: 0, z: z), heartFeet(size: 2.6, flip: flip))
+                ctx.setFillColor(rgb(1, 0.92, 0.95, 0.20))
+                ctx.addPath(heart); ctx.fillPath()
+                ctx.setStrokeColor(rgb(1, 0.95, 0.97, 0.45))
+                ctx.setLineWidth(1.5)
+                ctx.addPath(heart); ctx.strokePath()
+            }
+            // Scattered little hearts in the service boxes
+            for i in 0..<24 {
+                let z = i < 12 ? holidayHash(i, 41) * (Court.kitchenNearZ - 0.04) + 0.02
+                               : Court.kitchenFarZ + 0.02 + holidayHash(i, 41) * (1 - Court.kitchenFarZ - 0.04)
+                let c = Vec3(x: -0.92 + 1.84 * holidayHash(i, 42), y: 0, z: z)
+                ctx.setFillColor(rgb(1, 0.55, 0.72, 0.30))
+                ctx.addPath(courtShape(project, center: c, heartFeet(size: 0.55, flip: i >= 12)))
+                ctx.fillPath()
+            }
+        case .halloween:
+            // Cobwebs in the four corners
+            ctx.setStrokeColor(rgb(0.90, 0.92, 0.95, 0.28))
+            ctx.setLineWidth(0.8)
+            for corner in [(-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (1.0, 1.0)] as [(CGFloat, CGFloat)] {
+                let sx: CGFloat = corner.0 < 0 ? 1 : -1, sz: CGFloat = corner.1 == 0 ? 1 : -1
+                let origin = Vec3(x: corner.0, y: 0, z: corner.1)
+                func at(_ a: CGFloat, _ r: CGFloat) -> CGPoint {
+                    project(Vec3(x: origin.x + sx * cos(a) * r / Court.ftPerX, y: 0,
+                                 z: origin.z + sz * sin(a) * r / Court.ftPerZ))
+                }
+                let spokes = 6, radius: CGFloat = 4.5
+                for s in 0...spokes {
+                    let a = CGFloat(s) / CGFloat(spokes) * .pi / 2
+                    ctx.move(to: at(a, 0)); ctx.addLine(to: at(a, radius))
+                }
+                for ring in 1...4 {
+                    let r = radius * CGFloat(ring) / 4.6
+                    ctx.move(to: at(0, r))
+                    for s in 1...spokes {
+                        let a0 = CGFloat(s - 1) / CGFloat(spokes) * .pi / 2
+                        let a1 = CGFloat(s) / CGFloat(spokes) * .pi / 2
+                        ctx.addQuadCurve(to: at(a1, r), control: at((a0 + a1) / 2, r * 0.82))
+                    }
+                }
+                ctx.strokePath()
+            }
+            // Glowing pumpkin-orange eyes peeking from the kitchen shadows
+            for i in 0..<3 {
+                let blink: CGFloat = sin(time * 0.7 + CGFloat(i) * 2.3) > -0.85 ? 1 : 0.1
+                let c = Vec3(x: -0.7 + 0.7 * CGFloat(i), y: 0, z: i == 1 ? farMid + 0.04 : nearMid - 0.04)
+                ctx.setFillColor(rgb(1, 0.85, 0.2, 0.35 * blink))
+                for dx: CGFloat in [-0.35, 0.35] {
+                    ctx.addPath(courtShape(project, center: Vec3(x: c.x + dx / Court.ftPerX, y: 0, z: c.z),
+                                           (0..<12).map { k -> (CGFloat, CGFloat) in
+                                               let t = CGFloat(k) / 12 * .pi * 2
+                                               return (cos(t) * 0.22, sin(t) * 0.12)
+                                           }))
+                }
+                ctx.fillPath()
+            }
+        case .christmas:
+            // Snowflake decals dusting the service boxes
+            ctx.setStrokeColor(rgb(1, 1, 1, 0.18))
+            ctx.setLineWidth(1)
+            for i in 0..<16 {
+                let z = i < 8 ? holidayHash(i, 51) * (Court.kitchenNearZ - 0.06) + 0.03
+                              : Court.kitchenFarZ + 0.03 + holidayHash(i, 51) * (1 - Court.kitchenFarZ - 0.06)
+                let c = Vec3(x: -0.9 + 1.8 * holidayHash(i, 52), y: 0, z: z)
+                drawFlake(ctx, project: project, center: c, radius: 0.6 + 0.6 * holidayHash(i, 53),
+                          rotation: holidayHash(i, 54) * .pi)
+            }
+        case .fourthOfJuly:
+            // Kitchen stripes (red surface + white bands) and starry service boxes: a flag on court
+            let bands = 7
+            for b in 0..<bands where b.isMultiple(of: 2) == false {
+                let z0 = Court.kitchenNearZ + (Court.kitchenFarZ - Court.kitchenNearZ) * CGFloat(b) / CGFloat(bands)
+                let z1 = Court.kitchenNearZ + (Court.kitchenFarZ - Court.kitchenNearZ) * CGFloat(b + 1) / CGFloat(bands)
+                ctx.setFillColor(rgb(1, 0.97, 0.95, 0.92))
+                ctx.move(to: project(Vec3(x: -1, y: 0, z: z0)))
+                ctx.addLine(to: project(Vec3(x: 1, y: 0, z: z0)))
+                ctx.addLine(to: project(Vec3(x: 1, y: 0, z: z1)))
+                ctx.addLine(to: project(Vec3(x: -1, y: 0, z: z1)))
+                ctx.closePath()
+                ctx.fillPath()
+            }
+            ctx.setFillColor(rgb(1, 1, 1, 0.88))
+            for row in 0..<6 {
+                for col in 0..<9 {
+                    let i = row * 9 + col
+                    let x = -0.9 + 1.8 * (CGFloat(col) + (row.isMultiple(of: 2) ? 0.25 : 0.75)) / 9
+                    let near = row < 3
+                    let span = near ? Court.kitchenNearZ : 1 - Court.kitchenFarZ
+                    let base = near ? 0 : Court.kitchenFarZ
+                    let z = base + span * (CGFloat(row % 3) + 0.5) / 3
+                    ctx.addPath(courtShape(project, center: Vec3(x: x, y: 0, z: z),
+                                           starFeet(radius: 0.55, rotation: holidayHash(i, 61) * 0.2)))
+                }
+            }
+            ctx.fillPath()
+        }
+    }
+
+    private func drawFlake(_ ctx: CGContext, project: (Vec3) -> CGPoint, center: Vec3, radius: CGFloat,
+                           rotation: CGFloat, height: CGFloat = 0) {
+        func at(_ a: CGFloat, _ r: CGFloat) -> CGPoint {
+            project(Vec3(x: center.x + cos(a) * r / Court.ftPerX, y: center.y + height,
+                         z: center.z + sin(a) * r / Court.ftPerZ))
+        }
+        for arm in 0..<6 {
+            let a = rotation + CGFloat(arm) * .pi / 3
+            ctx.move(to: at(a, 0)); ctx.addLine(to: at(a, radius))
+            for (along, len) in [(0.45, 0.28), (0.72, 0.2)] as [(CGFloat, CGFloat)] {
+                let base = at(a, radius * along)
+                for side: CGFloat in [-1, 1] {
+                    let tip = project(Vec3(
+                        x: center.x + (cos(a) * radius * along + cos(a + side * .pi / 4) * radius * len) / Court.ftPerX,
+                        y: center.y + height,
+                        z: center.z + (sin(a) * radius * along + sin(a + side * .pi / 4) * radius * len) / Court.ftPerZ))
+                    ctx.move(to: base); ctx.addLine(to: tip)
+                }
+            }
+        }
+        ctx.strokePath()
+    }
+
+    /// Red dashes over the white court lines: candy canes.
+    func drawCandyCaneLines(_ ctx: CGContext, segments: [(CGPoint, CGPoint)], width: CGFloat, dash: CGFloat) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.setStrokeColor(rgb(0.90, 0.06, 0.12, 0.95))
+        ctx.setLineWidth(width)
+        ctx.setLineDash(phase: -time * dash * 0.8, lengths: [dash, dash])
+        for (a, b) in segments { ctx.move(to: a); ctx.addLine(to: b) }
+        ctx.strokePath()
+    }
+
+    // MARK: Net decorations (drawn with the net)
+
+    func drawNetDecor(_ ctx: CGContext, holiday: Holiday, project: (Vec3) -> CGPoint, scale: CGFloat) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        func top(_ wx: CGFloat, below feet: CGFloat = 0) -> CGPoint {
+            project(Vec3(x: wx, y: Court.netTopY(wx) - feet / Court.ftPerY, z: 0.5))
+        }
+        switch holiday {
+        case .valentines:
+            for i in 0..<11 {
+                let wx = -0.9 + 1.8 * CGFloat(i) / 10
+                let swing = sin(time * 1.6 + CGFloat(i)) * 0.15
+                let c = top(wx, below: 0.35)
+                ctx.setStrokeColor(rgb(1, 0.85, 0.9, 0.6))
+                ctx.setLineWidth(0.7)
+                ctx.move(to: top(wx)); ctx.addLine(to: c); ctx.strokePath()
+                ctx.setFillColor(i.isMultiple(of: 2) ? rgb(0.95, 0.08, 0.25) : rgb(1, 0.92, 0.95))
+                ctx.addPath(Self.heartPath(center: c, size: scale * 0.007, rotation: swing))
+                ctx.fillPath()
+            }
+        case .halloween:
+            // A spider bobbing on its thread
+            let anchor = top(0.55)
+            let drop = 0.9 + 0.5 * sin(time * 0.9)
+            let body = top(0.55, below: drop)
+            ctx.setStrokeColor(rgb(0.9, 0.92, 0.95, 0.6))
+            ctx.setLineWidth(0.6)
+            ctx.move(to: anchor); ctx.addLine(to: body); ctx.strokePath()
+            let r = max(2, scale * 0.0075)
+            ctx.setStrokeColor(rgb(0.02, 0.01, 0.03))
+            ctx.setLineWidth(max(0.7, r * 0.22))
+            for side: CGFloat in [-1, 1] {
+                for leg in 0..<4 {
+                    let a = (CGFloat(leg) - 1.5) * 0.45 + sin(time * 6 + CGFloat(leg)) * 0.08
+                    let knee = CGPoint(x: body.x + side * r * 1.5 * cos(a), y: body.y + r * 1.2 + r * 1.5 * sin(a))
+                    let foot = CGPoint(x: body.x + side * r * 2.6 * cos(a), y: body.y - r * 0.5 + r * 2 * sin(a))
+                    ctx.move(to: body); ctx.addLine(to: knee); ctx.addLine(to: foot)
+                }
+            }
+            ctx.strokePath()
+            ctx.setFillColor(rgb(0.02, 0.01, 0.03))
+            ctx.fillEllipse(in: CGRect(x: body.x - r, y: body.y - r * 1.2, width: r * 2, height: r * 2.4))
+            ctx.setFillColor(rgb(1, 0.15, 0.1))
+            ctx.fillEllipse(in: CGRect(x: body.x - r * 0.45, y: body.y + r * 0.2, width: r * 0.3, height: r * 0.3))
+            ctx.fillEllipse(in: CGRect(x: body.x + r * 0.15, y: body.y + r * 0.2, width: r * 0.3, height: r * 0.3))
+        case .christmas:
+            // Twinkling string lights draped along the tape
+            let n = 24
+            ctx.setStrokeColor(rgb(0.05, 0.20, 0.08, 0.9))
+            ctx.setLineWidth(max(0.8, scale * 0.0016))
+            ctx.move(to: top(-1, below: 0.1))
+            for i in 0..<n {
+                let a = -1 + 2 * CGFloat(i) / CGFloat(n), b = -1 + 2 * CGFloat(i + 1) / CGFloat(n)
+                ctx.addQuadCurve(to: top(b, below: 0.1), control: top((a + b) / 2, below: 0.55))
+            }
+            ctx.strokePath()
+            let bulbs = [rgb(1, 0.15, 0.15), rgb(0.2, 1, 0.35), rgb(1, 0.82, 0.2), rgb(0.3, 0.6, 1)]
+            for i in 0..<n {
+                let wx = -1 + 2 * (CGFloat(i) + 0.5) / CGFloat(n)
+                let c = top(wx, below: 0.42)
+                let glow = 0.55 + 0.45 * sin(time * 2.5 + CGFloat(i) * 1.7)
+                let r = max(1.2, scale * 0.0055)
+                let color = bulbs[i % 4].copy(alpha: 0.35 + 0.65 * glow) ?? bulbs[i % 4]
+                ctx.saveGState()
+                ctx.setShadow(offset: .zero, blur: r * 3 * glow, color: bulbs[i % 4])
+                ctx.setFillColor(color)
+                ctx.fillEllipse(in: CGRect(x: c.x - r * 0.75, y: c.y - r * 1.1, width: r * 1.5, height: r * 2))
+                ctx.restoreGState()
+            }
+        case .fourthOfJuly:
+            // Bunting pennants
+            let n = 12
+            for i in 0..<n {
+                let a = -1 + 2 * CGFloat(i) / CGFloat(n), b = -1 + 2 * CGFloat(i + 1) / CGFloat(n)
+                let flutter = sin(time * 3 + CGFloat(i)) * 0.06
+                ctx.setFillColor(patriot(i, 0.95))
+                ctx.move(to: top(a))
+                ctx.addLine(to: top(b))
+                ctx.addLine(to: top((a + b) / 2 + flutter / 4, below: 0.9))
+                ctx.closePath()
+                ctx.fillPath()
+            }
+        }
+    }
+
+    // MARK: Floor bursts (live impacts)
+
+    func drawBursts(_ ctx: CGContext, holiday: Holiday, theme: Theme, project: (Vec3) -> CGPoint,
+                    pixelsPerFoot: (Vec3) -> CGFloat) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.setLineCap(.round)
+        for burst in bursts {
+            let k = burst.age / Self.burstDuration
+            let fade = 1 - smoothstep(k)
+            let pos = burst.position
+            let team = theme.teamColor(facing: burst.facing)
+            switch (holiday, burst.bounce) {
+            case (.valentines, true):
+                for i in 0..<6 {
+                    let a = burst.spin + CGFloat(i) * .pi / 3
+                    let d = 0.3 + 1.4 * smoothstep(k * 1.3)
+                    let p = Vec3(x: pos.x + cos(a) * d / Court.ftPerX, y: k * 1.2 / Court.ftPerY,
+                                 z: pos.z + sin(a) * d / Court.ftPerZ)
+                    ctx.setFillColor(i.isMultiple(of: 2) ? rgb(1, 0.2, 0.45, 0.85 * fade) : rgb(1, 0.75, 0.85, 0.85 * fade))
+                    ctx.addPath(Self.heartPath(center: project(p), size: pixelsPerFoot(p) * 0.32 * (1 - 0.4 * k)))
+                    ctx.fillPath()
+                }
+            case (.valentines, false):
+                let p = Vec3(x: pos.x, y: pos.y + k * 2 / Court.ftPerY, z: pos.z)
+                ctx.setFillColor(team.withAlphaComponent(0.8 * fade).cgColor)
+                ctx.addPath(Self.heartPath(center: project(p), size: pixelsPerFoot(p) * (0.25 + 0.35 * k),
+                                           rotation: sin(k * 8) * 0.2))
+                ctx.fillPath()
+            case (.halloween, true):
+                let grow = 0.35 + 0.65 * smoothstep(min(1, k * 3))
+                let blob = (0..<20).map { i -> (CGFloat, CGFloat) in
+                    let t = CGFloat(i) / 20 * .pi * 2
+                    let r = grow * (0.55 + 0.35 * holidayHash(i + Int(burst.spin * 10), 71))
+                    return (cos(t) * r, sin(t) * r)
+                }
+                ctx.setFillColor(rgb(0.45, 1, 0.25, 0.45 * fade))
+                ctx.addPath(courtShape(project, center: Vec3(x: pos.x, y: 0, z: pos.z), blob))
+                ctx.fillPath()
+                for d in 0..<5 {
+                    let a = burst.spin + CGFloat(d) * 1.3
+                    let dist = grow * (0.9 + 0.5 * holidayHash(d, 72))
+                    let p = Vec3(x: pos.x + cos(a) * dist / Court.ftPerX, y: 0, z: pos.z + sin(a) * dist / Court.ftPerZ)
+                    let c = project(p), r = pixelsPerFoot(p) * 0.08
+                    ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r * 0.5, width: r * 2, height: r))
+                }
+            case (.halloween, false):
+                // A tiny ghost floats up out of the paddle: boo!
+                let p = Vec3(x: pos.x + sin(k * 9) * 0.25 / Court.ftPerX, y: pos.y + k * 2.5 / Court.ftPerY, z: pos.z)
+                drawGhostling(ctx, center: project(p), size: pixelsPerFoot(p) * 0.42, alpha: 0.75 * fade)
+            case (.christmas, true):
+                ctx.setStrokeColor(rgb(1, 1, 1, 0.85 * fade))
+                ctx.setLineWidth(1.5)
+                drawFlake(ctx, project: project, center: Vec3(x: pos.x, y: 0, z: pos.z),
+                          radius: 0.4 + 1.1 * smoothstep(k * 1.4), rotation: burst.spin + k)
+            case (.christmas, false):
+                let c = project(pos), r = pixelsPerFoot(pos) * (0.3 + 0.6 * k)
+                ctx.setFillColor(rgb(1, 0.85, 0.3, 0.9 * fade))
+                ctx.addPath(Self.starPath(center: c, radius: r, points: 4, inner: 0.22, rotation: k * 2))
+                ctx.fillPath()
+            case (.fourthOfJuly, true):
+                ctx.setLineWidth(1.8)
+                for i in 0..<14 {
+                    let a = burst.spin + CGFloat(i) * .pi * 2 / 14
+                    let r0 = 0.15 + 1.3 * smoothstep(k), r1 = 0.45 + 1.6 * smoothstep(k)
+                    ctx.setStrokeColor(patriot(i, 0.9 * fade))
+                    ctx.move(to: project(Vec3(x: pos.x + cos(a) * r0 / Court.ftPerX, y: 0, z: pos.z + sin(a) * r0 / Court.ftPerZ)))
+                    ctx.addLine(to: project(Vec3(x: pos.x + cos(a) * r1 / Court.ftPerX, y: 0, z: pos.z + sin(a) * r1 / Court.ftPerZ)))
+                    ctx.strokePath()
+                }
+            case (.fourthOfJuly, false):
+                let c = project(pos), reach = pixelsPerFoot(pos) * (0.2 + 0.9 * smoothstep(k))
+                for i in 0..<10 {
+                    let a = burst.spin + CGFloat(i) * .pi / 5
+                    let p = CGPoint(x: c.x + cos(a) * reach, y: c.y + sin(a) * reach - reach * 0.3 * k)
+                    let r = max(0.8, pixelsPerFoot(pos) * 0.06)
+                    ctx.setFillColor(i.isMultiple(of: 2) ? rgb(1, 0.85, 0.4, fade) : patriot(i, fade))
+                    ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+                }
+            }
+        }
+    }
+
+    private func drawGhostling(_ ctx: CGContext, center c: CGPoint, size s: CGFloat, alpha: CGFloat) {
+        let body = CGMutablePath()
+        body.move(to: CGPoint(x: c.x - s * 0.5, y: c.y - s * 0.55))
+        body.addLine(to: CGPoint(x: c.x - s * 0.5, y: c.y + s * 0.05))
+        body.addArc(center: CGPoint(x: c.x, y: c.y + s * 0.05), radius: s * 0.5, startAngle: .pi, endAngle: 0, clockwise: true)
+        body.addLine(to: CGPoint(x: c.x + s * 0.5, y: c.y - s * 0.55))
+        for i in 0..<4 {
+            let x0 = c.x + s * 0.5 - CGFloat(i) * s * 0.25
+            body.addQuadCurve(to: CGPoint(x: x0 - s * 0.25, y: c.y - s * 0.55),
+                              control: CGPoint(x: x0 - s * 0.125, y: c.y - s * (i.isMultiple(of: 2) ? 0.35 : 0.75)))
+        }
+        body.closeSubpath()
+        ctx.setFillColor(rgb(0.95, 0.97, 1, alpha))
+        ctx.addPath(body)
+        ctx.fillPath()
+        ctx.setFillColor(rgb(0.05, 0.02, 0.08, alpha))
+        let e = s * 0.1
+        ctx.fillEllipse(in: CGRect(x: c.x - s * 0.2 - e, y: c.y + s * 0.05, width: e * 2, height: e * 2.6))
+        ctx.fillEllipse(in: CGRect(x: c.x + s * 0.2 - e, y: c.y + s * 0.05, width: e * 2, height: e * 2.6))
+        ctx.fillEllipse(in: CGRect(x: c.x - e, y: c.y - s * 0.25, width: e * 2, height: e * 2.4))
+    }
+
+    // MARK: Ball costumes
+
+    func drawBall(_ ctx: CGContext, holiday: Holiday, theme: Theme, center p: CGPoint, radius r: CGFloat, spin: CGFloat) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        let rim = max(0.6, r * 0.09)
+        func holes(_ color: CGColor, clip: CGPath? = nil, alternate: CGColor? = nil) {
+            ctx.saveGState()
+            if let clip { ctx.addPath(clip); ctx.clip() }
+            ctx.translateBy(x: p.x, y: p.y)
+            ctx.rotate(by: spin)
+            let hr = max(0.6, r * 0.15)
+            for i in 0..<11 {
+                let inner = i < 5
+                let a = inner ? CGFloat(i) / 5 * .pi * 2 : CGFloat(i - 5) / 6 * .pi * 2 + .pi / 6
+                let d = r * (inner ? 0.40 : 0.72)
+                ctx.setFillColor(alternate != nil && i.isMultiple(of: 2) ? alternate! : color)
+                ctx.fillEllipse(in: CGRect(x: cos(a) * d - hr, y: sin(a) * d - hr, width: hr * 2, height: hr * 2))
+            }
+            ctx.restoreGState()
+        }
+
+        switch holiday {
+        case .valentines:
+            // Hot-pink heart pickleball
+            let heart = Self.heartPath(center: p, size: r * 1.18, rotation: sin(spin) * 0.35)
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: r * 0.9, color: rgb(1, 0.3, 0.6, 0.8))
+            ctx.setFillColor(theme.ballBody)
+            ctx.addPath(heart); ctx.fillPath()
+            ctx.restoreGState()
+            ctx.setStrokeColor(theme.ballOutline)
+            ctx.setLineWidth(rim)
+            ctx.addPath(heart); ctx.strokePath()
+            holes(rgb(0.70, 0.02, 0.22), clip: heart)
+            ctx.setFillColor(theme.ballHighlight)
+            ctx.fillEllipse(in: CGRect(x: p.x - r * 0.75, y: p.y + r * 0.2, width: r * 0.55, height: r * 0.38))
+        case .halloween:
+            // Jack-o'-lantern: ribbed pumpkin with a glowing carved face
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: r * 1.6, color: rgb(1, 0.45, 0.05, 0.9))
+            ctx.setFillColor(theme.ballOutline)
+            ctx.fillEllipse(in: CGRect(x: p.x - r - rim, y: p.y - r - rim, width: (r + rim) * 2, height: (r + rim) * 2))
+            ctx.restoreGState()
+            ctx.setFillColor(theme.ballBody)
+            ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+            ctx.saveGState()
+            ctx.addEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)); ctx.clip()
+            ctx.setStrokeColor(rgb(0.70, 0.25, 0.02, 0.55))
+            ctx.setLineWidth(max(0.5, r * 0.08))
+            for wf: CGFloat in [0.35, 0.75] {
+                ctx.strokeEllipse(in: CGRect(x: p.x - r * wf, y: p.y - r * 1.05, width: r * wf * 2, height: r * 2.1))
+            }
+            ctx.restoreGState()
+            // Face stays upright-ish, wobbling with the spin
+            ctx.saveGState()
+            ctx.translateBy(x: p.x, y: p.y)
+            ctx.rotate(by: sin(spin) * 0.25)
+            ctx.setShadow(offset: .zero, blur: r * 0.6, color: rgb(1, 0.9, 0.2, 1))
+            ctx.setFillColor(rgb(1, 0.88, 0.25))
+            for sx: CGFloat in [-1, 1] {
+                ctx.move(to: CGPoint(x: sx * r * 0.52, y: r * 0.02))
+                ctx.addLine(to: CGPoint(x: sx * r * 0.18, y: r * 0.02))
+                ctx.addLine(to: CGPoint(x: sx * r * 0.36, y: r * 0.38))
+                ctx.closePath()
+            }
+            ctx.move(to: CGPoint(x: -r * 0.09, y: -r * 0.14))
+            ctx.addLine(to: CGPoint(x: r * 0.09, y: -r * 0.14))
+            ctx.addLine(to: CGPoint(x: 0, y: r * 0.02))
+            ctx.closePath()
+            let carve: [(CGFloat, CGFloat)] = [(-0.62, -0.25), (-0.4, -0.36), (-0.3, -0.25), (-0.15, -0.38),
+                                               (0, -0.27), (0.15, -0.38), (0.3, -0.25), (0.4, -0.36), (0.62, -0.25),
+                                               (0.35, -0.62), (0, -0.70), (-0.35, -0.62)]
+            let mouth = carve.map { CGPoint(x: $0.0 * r, y: $0.1 * r) }
+            ctx.addLines(between: mouth)
+            ctx.closePath()
+            ctx.fillPath()
+            ctx.restoreGState()
+            // Stem
+            ctx.setFillColor(rgb(0.25, 0.55, 0.12))
+            ctx.addPath(CGPath(roundedRect: CGRect(x: p.x - r * 0.1, y: p.y + r * 0.82, width: r * 0.22, height: r * 0.38),
+                               cornerWidth: r * 0.06, cornerHeight: r * 0.06, transform: nil))
+            ctx.fillPath()
+        case .christmas:
+            // Glass ornament: glossy red with gold holes and a gold cap
+            ctx.setFillColor(rgb(0.85, 0.68, 0.22))
+            ctx.fill(CGRect(x: p.x - r * 0.26, y: p.y + r * 0.82, width: r * 0.52, height: r * 0.30))
+            ctx.setStrokeColor(rgb(0.95, 0.80, 0.35))
+            ctx.setLineWidth(max(0.5, r * 0.07))
+            ctx.strokeEllipse(in: CGRect(x: p.x - r * 0.12, y: p.y + r * 1.08, width: r * 0.24, height: r * 0.24))
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: r * 0.8, color: rgb(1, 0.2, 0.2, 0.6))
+            ctx.setFillColor(theme.ballOutline)
+            ctx.fillEllipse(in: CGRect(x: p.x - r - rim, y: p.y - r - rim, width: (r + rim) * 2, height: (r + rim) * 2))
+            ctx.restoreGState()
+            ctx.saveGState()
+            ctx.addEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)); ctx.clip()
+            if let gloss = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                      colors: [rgb(1, 0.45, 0.45), theme.ballBody, rgb(0.35, 0.01, 0.04)] as CFArray,
+                                      locations: [0, 0.45, 1]) {
+                let hi = CGPoint(x: p.x - r * 0.35, y: p.y + r * 0.35)
+                ctx.drawRadialGradient(gloss, startCenter: hi, startRadius: 0, endCenter: p, endRadius: r * 1.05,
+                                       options: [.drawsAfterEndLocation])
+            }
+            ctx.restoreGState()
+            holes(rgb(1, 0.82, 0.30))
+            ctx.setFillColor(rgb(1, 1, 1, 0.8))
+            ctx.fillEllipse(in: CGRect(x: p.x - r * 0.55, y: p.y + r * 0.3, width: r * 0.32, height: r * 0.22))
+        case .fourthOfJuly:
+            // White comet ball with red and blue holes
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: r * 1.5, color: rgb(1, 0.35, 0.2, 0.9))
+            ctx.setFillColor(theme.ballOutline)
+            ctx.fillEllipse(in: CGRect(x: p.x - r - rim, y: p.y - r - rim, width: (r + rim) * 2, height: (r + rim) * 2))
+            ctx.restoreGState()
+            ctx.setFillColor(theme.ballBody)
+            ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+            holes(rgb(0.15, 0.30, 0.85), alternate: rgb(0.90, 0.12, 0.18))
+            ctx.setFillColor(theme.ballHighlight)
+            ctx.fillEllipse(in: CGRect(x: p.x - r * 0.38, y: p.y + r * 0.15, width: r * 0.76, height: r * 0.5))
+        }
+    }
+
+    // MARK: Trails
+
+    func drawTrail(_ ctx: CGContext, holiday: Holiday, points: [HolidayTrailPoint]) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        for pt in points {
+            let r = pt.radius * pt.frac
+            guard r > 0.2 else { continue }
+            let c = pt.point
+            switch holiday {
+            case .valentines:
+                guard pt.index.isMultiple(of: 2) else { continue }
+                ctx.setFillColor(rgb(1, 0.35, 0.6, 0.55 * pt.frac))
+                ctx.addPath(Self.heartPath(center: c, size: r * 0.9))
+                ctx.fillPath()
+            case .halloween:
+                let grow = pt.radius * (1.5 - 0.7 * pt.frac)
+                let dx = sin(time * 3 + CGFloat(pt.index) * 0.6) * pt.radius * 0.5
+                ctx.setFillColor(rgb(0.5, 1, 0.4, 0.08 + 0.12 * pt.frac))
+                ctx.fillEllipse(in: CGRect(x: c.x + dx - grow, y: c.y - grow, width: grow * 2, height: grow * 2))
+            case .christmas:
+                let jx = (holidayHash(pt.index, 81) - 0.5) * pt.radius * 1.6
+                let jy = (holidayHash(pt.index, 82) - 0.5) * pt.radius * 1.6
+                let twinkle = 0.5 + 0.5 * sin(time * 9 + CGFloat(pt.index))
+                ctx.setFillColor(pt.index % 3 == 0 ? rgb(1, 1, 1, 0.8 * pt.frac) : rgb(1, 0.85, 0.3, 0.8 * pt.frac))
+                ctx.addPath(Self.starPath(center: CGPoint(x: c.x + jx, y: c.y + jy), radius: r * (0.5 + 0.7 * twinkle),
+                                          points: 4, inner: 0.25))
+                ctx.fillPath()
+            case .fourthOfJuly:
+                for (scale, color) in [(1.35, rgb(1, 0.2, 0.15, 0.22 * pt.frac)), (0.9, rgb(1, 1, 0.95, 0.30 * pt.frac)),
+                                       (0.45, rgb(0.3, 0.5, 1, 0.35 * pt.frac))] as [(CGFloat, CGColor)] {
+                    let s = r * scale
+                    ctx.setFillColor(color)
+                    ctx.fillEllipse(in: CGRect(x: c.x - s, y: c.y - s, width: s * 2, height: s * 2))
+                }
+                if pt.index % 3 == 0 {
+                    let jx = (holidayHash(pt.index, 91) - 0.5) * pt.radius * 2.4
+                    let jy = (holidayHash(pt.index, 92) - 0.5) * pt.radius * 2.4
+                    let s = max(0.6, pt.radius * 0.12)
+                    ctx.setFillColor(rgb(1, 0.85, 0.4, pt.frac))
+                    ctx.fillEllipse(in: CGRect(x: c.x + jx - s, y: c.y + jy - s, width: s * 2, height: s * 2))
+                }
+            }
+        }
+    }
+}

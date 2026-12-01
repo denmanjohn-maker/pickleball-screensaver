@@ -38,6 +38,14 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Render appearance screenshots (TEMPORARY, remove before merge)
+        run: bash scripts/preview/theme-shots.sh
+      - name: Upload screenshots (TEMPORARY)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: docs/screenshot-*.jpg
       - name: Check simulation and camera regressions
         run: make test
       - name: Build universal screensaver

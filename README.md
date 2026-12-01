@@ -24,7 +24,7 @@ The left rail of widget-style cards shows current weather with a "good day to pl
 
 ## Court and game options
 
-Choose one of eight **Appearance** presets, and **Singles** or **Doubles**, in
+Choose one of thirteen **Appearance** presets, and **Singles** or **Doubles**, in
 **Options…**. Existing Classic and Black Light selections are preserved.
 
 | Appearance | Look |
@@ -37,6 +37,11 @@ Choose one of eight **Appearance** presets, and **Singles** or **Doubles**, in
 | Sun-Faded Rec League | A nostalgic community court in weathered olive, faded teal, and warm cream, with subtle sun-worn grain. |
 | Saturday Broadcast | Saturated teal and navy, golden court lines, broadcast-style accents, and a faint CRT scanline finish. |
 | Picture Reveal | A random photo hides under a silver court. The ball's path erases the cover in stripes, revealing more of the picture as the game goes on; each finished game shows the whole photo, then a new one starts covered. Photos come from [Lorem Picsum](https://picsum.photos) (no API key); a built-in image is used offline. |
+| Love Match | Valentine's Day: a rose court with heart decals, a hot-pink heart-shaped ball, heart bursts on bounces, hearts floating up the sky, and a scoreboard that calls zero "LOVE". |
+| Haunted Court | Halloween: glowing orange lines on a moonlit court, cobwebbed corners, a jack-o'-lantern ball, slime splats, tiny ghosts off every paddle, a dangling spider, bats, and green fog. |
+| Candy Cane Classic | Christmas: evergreen and crimson court with candy-cane lines, twinkling string lights on a tinsel net, a glass-ornament ball, snowflake bounces, and falling snow. |
+| Star-Spangled Smash | 4th of July: a flag-styled court (striped kitchen, starry service boxes), bunting, a red-white-and-blue comet ball, spark bursts, and fireworks, with a big one after every rally. |
+| Holiday Auto | Wears Love Match all February, Star-Spangled Smash all July, Haunted Court all October, Candy Cane Classic all December, and Classic the rest of the year. Switches over on its own at the start of the month. |
 
 These are mutually exclusive presets, not stacked effects. All use the same
 game mechanics and physics. Team A uses cyan paddles; Team B uses coral, or pink

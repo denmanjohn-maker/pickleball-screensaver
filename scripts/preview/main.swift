@@ -15,7 +15,9 @@
 //   --stats        print per-shot log lines and end-of-run aggregates
 //   --sim-only     run the simulation without rendering (fast; for distributions)
 //   --singles / --doubles        force the game format
-//   --appearance=NAME  classic|blacklight|living-court|ink-and-paper|rally-painting|sun-faded-rec-league|saturday-broadcast|picture-reveal
+//   --appearance=NAME  classic|blacklight|living-court|ink-and-paper|rally-painting|sun-faded-rec-league|saturday-broadcast|picture-reveal|
+//                      valentines|halloween|christmas|fourth-of-july|holiday-auto
+//   --date=YYYY-MM-DD  synthetic calendar date (UTC) for the clock, daily drill and Holiday Auto
 //   --blacklight / --classic     legacy appearance overrides
 //   --picture=PATH image hidden under the Picture Reveal court (default: bundled background.png)
 //   --force-drop / --force-drive every third shot is a drop / drive
@@ -98,6 +100,17 @@ if let value = flagValue("appearance") {
     guard let preset = AppearancePreset(rawValue: value) else { usageError("unknown --appearance=\(value)") }
     view.applyAppearance(preset)
 }
+// The synthetic date: seeded runs default to a fixed day so screenshots repeat
+var dateBase: TimeInterval?
+if let value = flagValue("date") {
+    let parser = DateFormatter()
+    parser.locale = Locale(identifier: "en_US_POSIX")
+    parser.timeZone = TimeZone(secondsFromGMT: 0)
+    parser.dateFormat = "yyyy-MM-dd"
+    guard let day = parser.date(from: value) else { usageError("bad --date=\(value) (want YYYY-MM-DD)") }
+    dateBase = day.timeIntervalSince1970
+    view.previewDate = day
+}
 if let value = flagValue("picture") {
     guard let image = NSImage(contentsOfFile: value)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
         usageError("cannot load --picture=\(value)")
@@ -153,13 +166,14 @@ if !seeded && args.contains("--lefty") {
     view.reseed(UInt64.random(in: .min ... .max))
 }
 if seeded { view.ambientEnabled = false }
+if seeded && dateBase == nil { dateBase = 1_791_014_400 }
 
 var now = startClock
 var written = 0
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 for i in 0..<frames {
     now += 1.0 / Double(fps)
-    if seeded { view.previewDate = Date(timeIntervalSince1970: 1_791_014_400 + now) }
+    if let dateBase { view.previewDate = Date(timeIntervalSince1970: dateBase + now) }
     view.step(now: now, dt: 1 / CGFloat(fps))
     guard !simOnly, i % sampleEvery == 0,
           selectedFrame == nil || selectedFrame == i / sampleEvery else { continue }

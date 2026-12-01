@@ -20,6 +20,7 @@ expect_invalid "--frame must identify" 0.625 90 --fps=4 --sample-every=2 --frame
 expect_invalid "duration must contain" 0.1 90 --fps=4 --frame=0
 expect_invalid "duration must contain" 1e308 90 --fps=4 --frame=0
 expect_invalid "unknown --appearance" 1 90 --appearance=invalid
+expect_invalid "bad --date" 1 90 --date=yesterday
 
 flags=(--fps=4 --sample-every=1 --seed=42 --classic --doubles --motion=still --size=320x180)
 "$preview" "$work/first" 0.375 0 "${flags[@]}" --frame=0
@@ -42,17 +43,35 @@ for profile in buddhist japanese; do
     exit 1
   fi
 done
-for appearance in classic blacklight living-court ink-and-paper rally-painting sun-faded-rec-league saturday-broadcast picture-reveal; do
+holidays=(valentines halloween christmas fourth-of-july)
+for appearance in classic blacklight living-court ink-and-paper rally-painting sun-faded-rec-league saturday-broadcast picture-reveal "${holidays[@]}"; do
   "$preview" "$work/$appearance" 8 55 --seed=42 --appearance="$appearance" \
     --motion=standard --size=320x180 --sample-every=60 --frame=7
   "$preview" "$work/$appearance-repeat" 8 55 --seed=42 --appearance="$appearance" \
     --motion=standard --size=320x180 --sample-every=60 --frame=7
   cmp "$work/$appearance/frame_00007.png" "$work/$appearance-repeat/frame_00007.png"
 done
-for appearance in blacklight living-court ink-and-paper rally-painting sun-faded-rec-league saturday-broadcast picture-reveal; do
+for appearance in blacklight living-court ink-and-paper rally-painting sun-faded-rec-league saturday-broadcast picture-reveal "${holidays[@]}"; do
   if cmp -s "$work/classic/frame_00007.png" "$work/$appearance/frame_00007.png"; then
     echo "FAIL: $appearance has no visible appearance change" >&2
     exit 1
   fi
 done
+# Holiday Auto wears each holiday for its whole month and is Classic otherwise
+auto_check() {   # auto_check <date> <expected appearance>
+  local date=$1 expected=$2
+  "$preview" "$work/auto-$date" 8 55 --seed=42 --appearance=holiday-auto --date="$date" \
+    --motion=standard --size=320x180 --sample-every=60 --frame=7
+  "$preview" "$work/expect-$date" 8 55 --seed=42 --appearance="$expected" --date="$date" \
+    --motion=standard --size=320x180 --sample-every=60 --frame=7
+  if ! cmp "$work/auto-$date/frame_00007.png" "$work/expect-$date/frame_00007.png"; then
+    echo "FAIL: holiday-auto on $date does not match $expected" >&2
+    exit 1
+  fi
+}
+auto_check 2026-02-27 valentines
+auto_check 2026-07-01 fourth-of-july
+auto_check 2026-10-05 halloween
+auto_check 2026-12-31 christmas
+auto_check 2026-03-05 classic
 echo "All preview regression checks passed"
