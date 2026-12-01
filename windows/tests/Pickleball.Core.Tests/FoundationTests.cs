@@ -168,6 +168,11 @@ public sealed class SettingsTests : IDisposable
     [InlineData("rally-painting")]
     [InlineData("sun-faded-rec-league")]
     [InlineData("saturday-broadcast")]
+    [InlineData("valentines")]
+    [InlineData("halloween")]
+    [InlineData("christmas")]
+    [InlineData("fourth-of-july")]
+    [InlineData("holiday-auto")]
     public void SaveRoundTripsAndLeavesNoStagingFile(string theme)
     {
         store.Save(new() { Theme = theme });

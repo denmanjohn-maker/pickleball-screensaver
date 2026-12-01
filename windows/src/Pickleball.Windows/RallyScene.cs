@@ -7,7 +7,7 @@ using Pickleball.Core;
 
 namespace Pickleball.Windows;
 
-public sealed class RallyScene : FrameworkElement, IDisposable
+public sealed partial class RallyScene : FrameworkElement, IDisposable
 {
     private readonly RenderSession session;
     private Projection? projection;
@@ -43,9 +43,9 @@ public sealed class RallyScene : FrameworkElement, IDisposable
     {
         base.OnRender(dc);
         if (ActualWidth <= 0 || ActualHeight <= 0) return;
-        if (preset != Frame.Settings.Theme)
+        if (preset != Frame.Appearance)
         {
-            preset = Frame.Settings.Theme; palette = Palette.Named(preset); paddles.Clear(); brushCache.Clear(); projectedPaper = null;
+            preset = Frame.Appearance; palette = Palette.Named(preset); paddles.Clear(); brushCache.Clear(); projectedPaper = null;
         }
         if (projection is null || projectionSize != RenderSize)
         {
@@ -57,6 +57,7 @@ public sealed class RallyScene : FrameworkElement, IDisposable
         if (!WallpaperOnly) DrawGhosts(dc);
         DrawCourt(dc);
         if (WallpaperOnly) { DrawNet(dc); DrawScanlines(dc); return; }
+        DrawHolidayBursts(dc, floor: true);
         DrawShadow(dc);
         DrawFlight(dc, true);
         DrawSprites(dc, true);
@@ -100,12 +101,17 @@ public sealed class RallyScene : FrameworkElement, IDisposable
             {
                 "blacklight" => Palette.Rgb(.10, .02, .18, .4),
                 "sun-faded-rec-league" => Palette.Rgb(.43, .27, .14, .34),
+                "valentines" => Palette.Rgb(.72, .16, .36, .60),
+                "halloween" => Palette.Rgb(.22, .08, .30, .55),
+                "christmas" => Palette.Rgb(.06, .24, .20, .60),
+                "fourth-of-july" => Palette.Rgb(.08, .12, .35, .55),
                 _ => Palette.Rgb(.09, .14, .18, .28)
             };
             var glow = new RadialGradientBrush(glowColor, Colors.Transparent)
             { Center = new(.5, .4), GradientOrigin = new(.5, .4), RadiusX = .7, RadiusY = .7 };
             glow.Freeze(); dc.DrawRectangle(glow, null, new Rect(RenderSize));
         }
+        DrawHolidaySky(dc);
     }
     private void DrawGhosts(DrawingContext dc)
     {
@@ -159,17 +165,20 @@ public sealed class RallyScene : FrameworkElement, IDisposable
         }
         else
         {
-            var grain = preset switch
+            var (grain, rowAlpha, columnAlpha) = preset switch
             {
-                "sun-faded-rec-league" => Palette.Rgb(.18, .15, .08),
-                "saturday-broadcast" => palette.Line,
-                _ => palette.Glow ? palette.Line : Colors.Black
+                "sun-faded-rec-league" => (Palette.Rgb(.18, .15, .08), .18, .08),
+                "saturday-broadcast" => (palette.Line, .07, .035),
+                "valentines" => (Palette.Rgb(.40, .02, .14), .10, .05),
+                "halloween" => (Palette.Rgb(.45, 1, .35), .04, .02),
+                "christmas" => (Colors.Black, .12, .05),
+                "fourth-of-july" => (Colors.Black, .08, .04),
+                _ => palette.Glow ? (palette.Line, .1, .05) : (Colors.Black, .18, .08)
             };
-            var rowAlpha = preset == "saturday-broadcast" ? .07 : palette.Glow ? .1 : .18;
-            var columnAlpha = preset == "saturday-broadcast" ? .035 : palette.Glow ? .05 : .08;
             for (var z = -.02; z <= 1.1; z += .028) Line(dc, new(-1.3, 0, z), new(1.3, 0, z), grain, .7, rowAlpha);
             for (var x = -1.15; x <= 1.15; x += .07) Line(dc, new(x, 0, -.05), new(x, 0, 1.05), grain, .5, columnAlpha);
             DrawFloorArt(dc);
+            DrawHolidayCourt(dc);
         }
         dc.Pop();
         var lines = new[] { court, Path(new[]{P(new(-1,0,Court.KitchenNearZ)),P(new(1,0,Court.KitchenNearZ))}),
@@ -181,6 +190,7 @@ public sealed class RallyScene : FrameworkElement, IDisposable
             if (palette.Glow) dc.DrawGeometry(null, new Pen(Palette.Brush(palette.Line, .12), 9), line);
             dc.DrawGeometry(null, new Pen(Palette.Brush(palette.Line), 2.5), line);
         }
+        DrawCandyCane(dc, lines);
     }
     private void DrawScanlines(DrawingContext dc)
     {
@@ -234,6 +244,7 @@ public sealed class RallyScene : FrameworkElement, IDisposable
                 Path(Enumerable.Range(0, 17).Select(j => { var x = -1 + 2.0 * j / 16; return P(new(x, Court.NetTopY(x) * i / 10, .5)); })));
         if (palette.Glow) dc.DrawGeometry(null, new Pen(Palette.Brush(palette.Tape, .16), 12), Path(top));
         dc.DrawGeometry(null, new Pen(Palette.Brush(palette.Tape), 5), Path(top));
+        DrawHolidayNet(dc);
         foreach (var x in new[] { -1, 0, 1 }) Line(dc, new(x, 0, .5), new(x, Court.NetTopY(x), .5), palette.Post, Math.Max(1, .25 * projection!.PixelsPerFoot(new(x, 0, .5))));
     }
     private double Radius(Vec3 p) => Math.Max(Math.Max(2, ActualHeight * .004), .121 * 3.5 * projection!.PixelsPerFoot(p));
@@ -246,6 +257,7 @@ public sealed class RallyScene : FrameworkElement, IDisposable
     private void DrawFlight(DrawingContext dc, bool behind)
     {
         var trail = Frame.Match.Trail;
+        if (HolidayKind is { } holiday) { DrawHolidayTrail(dc, holiday, behind); DrawHolidayBursts(dc, floor: false, behind); return; }
         for (var i = 0; i < trail.Length; i++)
         {
             var p = trail[i]; if (projection!.IsBehindNet(p) != behind) continue;
@@ -277,6 +289,7 @@ public sealed class RallyScene : FrameworkElement, IDisposable
     private void DrawBall(DrawingContext dc)
     {
         var p = P(Frame.Match.Ball); var r = Radius(Frame.Match.Ball);
+        if (HolidayKind is { } holiday) { DrawHolidayBall(dc, holiday, p, r); return; }
         if (palette.Glow) dc.DrawEllipse(Palette.Brush(palette.Ball, .15), null, p, r * 1.7, r * 1.7);
         Geometry shape = new EllipseGeometry(p, r, r);
         for (var ring = 0; ring < 2; ring++) for (var i = 0; i < (ring == 0 ? 5 : 6); i++)
@@ -371,7 +384,9 @@ public sealed class RallyScene : FrameworkElement, IDisposable
         var pill = new Rect(projection.Scene.CenterX - scoreWidth / 2, scoreY, scoreWidth, scoreSize * 2.1);
         dc.DrawRoundedRectangle(Palette.Brush(palette.Glass), new Pen(Palette.Brush(palette.Line, .16), 1), pill, scoreSize, scoreSize);
         var teamA = Formatted("TEAM A  ", scoreSize * .5, palette.TeamA, true);
-        var scores = Formatted($"{m.NearScore}  –  {m.FarScore}", scoreSize * .85, palette.Text, true);
+        // Love Match calls a zero what tennis does
+        string Call(int score) => preset == "valentines" && score == 0 ? "LOVE" : score.ToString(CultureInfo.InvariantCulture);
+        var scores = Formatted($"{Call(m.NearScore)}  –  {Call(m.FarScore)}", scoreSize * .85, palette.Text, true);
         var teamB = Formatted("  TEAM B", scoreSize * .5, palette.TeamB, true);
         // FormattedText.Width excludes trailing whitespace; include it so "TEAM A  " keeps its gap.
         var teamAWidth = teamA.WidthIncludingTrailingWhitespace;

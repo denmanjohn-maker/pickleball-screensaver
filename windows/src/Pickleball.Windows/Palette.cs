@@ -7,6 +7,7 @@ public sealed record Palette(Color Surface, Color Service, Color Line, Color Mes
     bool Wallpaper, bool Glow)
 {
     public Color Team(double facing) => facing > 0 ? TeamA : TeamB;
+    public Color BallHighlight { get; init; } = Rgb(1, 1, 1, .3);
     public static Color Rgb(double r, double g, double b, double a = 1) =>
         Color.FromArgb((byte)Math.Round(a * 255), (byte)Math.Round(r * 255), (byte)Math.Round(g * 255), (byte)Math.Round(b * 255));
     public static Palette Named(string preset)
@@ -102,6 +103,91 @@ public sealed record Palette(Color Surface, Color Service, Color Line, Color Mes
                 Accent = Rgb(1, .57, .22),
                 TeamA = Rgb(.23, .83, .84),
                 TeamB = Rgb(.98, .38, .30),
+                Wallpaper = false
+            },
+            "valentines" => classic with
+            {
+                // Love Match: rose court, hot-pink heart ball, hearts on the breeze.
+                Surface = Rgb(.86, .42, .55),
+                Service = Rgb(.62, .11, .36),
+                Line = Rgb(1, .94, .96, .96),
+                Mesh = Rgb(.24, .02, .10, .45),
+                Strand = Rgb(.42, .06, .18, .60),
+                Tape = Rgb(.93, .10, .25, .98),
+                Post = Rgb(.30, .03, .12),
+                Ball = Rgb(1, .16, .58),
+                BallOutline = Rgb(.45, .02, .18),
+                BallHighlight = Rgb(1, .80, .90, .60),
+                Trail = Rgb(1, .30, .55),
+                Background = Rgb(.20, .03, .09),
+                Glass = Rgb(.26, .02, .10, .82),
+                Accent = Rgb(1, .42, .62),
+                TeamA = Rgb(.95, .08, .20),
+                TeamB = Rgb(1, .55, .80),
+                Wallpaper = false
+            },
+            "halloween" => classic with
+            {
+                // Haunted Court: moonlit slate, glowing orange lines, a jack-o'-lantern ball.
+                Surface = Rgb(.10, .13, .13),
+                Service = Rgb(.17, .10, .22),
+                Line = Rgb(1, .52, .08, .95),
+                Mesh = Rgb(.01, .01, .02, .55),
+                Strand = Rgb(.82, .84, .88, .32),
+                Tape = Rgb(.60, 1, .25, .95),
+                Post = Rgb(.05, .04, .07),
+                Ball = Rgb(1, .48, .04),
+                BallOutline = Rgb(.30, .10, .01),
+                BallHighlight = Rgb(1, .78, .45, .45),
+                Trail = Rgb(.55, 1, .35),
+                Background = Rgb(.04, .02, .07),
+                Glass = Rgb(.05, .02, .08, .86),
+                Accent = Rgb(1, .55, .08),
+                TeamA = Rgb(1, .50, .05),
+                TeamB = Rgb(.55, 1, .25),
+                Wallpaper = false,
+                Glow = true
+            },
+            "christmas" => classic with
+            {
+                // Candy Cane Classic: evergreen and crimson, tinsel net, ornament ball, snow.
+                Surface = Rgb(.08, .38, .22),
+                Service = Rgb(.62, .07, .12),
+                Line = Rgb(1, 1, 1, .97),
+                Mesh = Rgb(.03, .10, .06, .50),
+                Strand = Rgb(.08, .20, .12, .65),
+                Tape = Rgb(1, .80, .22, .98),
+                Post = Rgb(.30, .18, .06),
+                Ball = Rgb(.86, .06, .12),
+                BallOutline = Rgb(.32, .02, .04),
+                BallHighlight = Rgb(1, .88, .88, .65),
+                Trail = Rgb(1, .86, .35),
+                Background = Rgb(.02, .07, .10),
+                Glass = Rgb(.02, .10, .07, .84),
+                Accent = Rgb(1, .82, .25),
+                TeamA = Rgb(1, .18, .22),
+                TeamB = Rgb(.25, .90, .40),
+                Wallpaper = false
+            },
+            "fourth-of-july" => classic with
+            {
+                // Star-Spangled Smash: striped kitchen, starry boxes, comet ball, fireworks.
+                Surface = Rgb(.80, .10, .16),
+                Service = Rgb(.07, .15, .42),
+                Line = Rgb(1, 1, 1, .97),
+                Mesh = Rgb(.02, .04, .12, .55),
+                Strand = Rgb(.75, .80, .95, .35),
+                Tape = Rgb(1, 1, 1, .98),
+                Post = Rgb(.05, .07, .18),
+                Ball = Rgb(.98, .98, 1),
+                BallOutline = Rgb(.05, .08, .25),
+                BallHighlight = Rgb(1, 1, 1, .70),
+                Trail = Rgb(1, .30, .20),
+                Background = Rgb(.01, .02, .08),
+                Glass = Rgb(.01, .03, .12, .86),
+                Accent = Rgb(1, .30, .25),
+                TeamA = Rgb(1, .22, .25),
+                TeamB = Rgb(.35, .60, 1),
                 Wallpaper = false
             },
             _ => classic
