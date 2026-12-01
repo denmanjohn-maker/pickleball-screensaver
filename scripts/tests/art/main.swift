@@ -75,7 +75,7 @@ for h in Holiday.allCases {
     festive.update(holiday: h, frame: festiveImpacts, dt: 1 / 60, animate: true)
     check(festive.bursts.count == 3, "\(h) dropped impacts")
     festive.update(holiday: h, frame: festiveImpacts, dt: 1, animate: true)
-    check(festive.bursts.count == 3 && festive.bursts[0].age > 0 && festive.bursts[0].age < 0.1,
+    check(festive.bursts.count == 3 && festive.bursts[0].age == 0,
           "\(h) replayed a duplicate frame")
     for n in 2...600 {
         let events: [ArtEvent] = n.isMultiple(of: 3) ? [.contact(position: origin, facing: 1), .bounce(bounce)] : []
