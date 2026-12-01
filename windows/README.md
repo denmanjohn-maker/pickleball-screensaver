@@ -1,7 +1,7 @@
 # Pickleball for Windows 11
 
-Independent C#/.NET **10 LTS** WPF implementation, product **1.7**
-(`Version=1.7.0`), aligned with the macOS product version.
+Independent C#/.NET **10 LTS** WPF implementation, product **1.8**
+(`Version=1.8.0`), aligned with the macOS product version.
 Native **win-arm64** and **win-x64** packages are self-contained; recipients
 do not install .NET. Running the x64 package under ARM emulation is rejected.
 
