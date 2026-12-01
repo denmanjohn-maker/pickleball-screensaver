@@ -445,12 +445,15 @@ public sealed partial class RallyScene
 
     // MARK: Floor bursts (live impacts)
 
-    private void DrawHolidayBursts(DrawingContext dc)
+    /// <summary>Floor bursts (bounces) draw under the net and sprites; airborne contact bursts draw
+    /// with the trail on their own side of the net, so the net never covers a near-side burst.</summary>
+    private void DrawHolidayBursts(DrawingContext dc, bool floor, bool behind = false)
     {
         if (HolidayKind is not { } holiday || Frame.Holiday is not { } snapshot) return;
         double Ppf(Vec3 p) => projection!.PixelsPerFoot(p);
         foreach (var burst in snapshot.Bursts)
         {
+            if (burst.Bounce != floor || (!floor && projection!.IsBehindNet(burst.Position) != behind)) continue;
             var k = burst.Age / HolidayEffects.BurstDuration; var fade = 1 - Court.Smoothstep(k); var pos = burst.Position;
             switch (holiday, burst.Bounce)
             {

@@ -77,11 +77,21 @@ public sealed class HolidayTests
     public void FinishedRallyLaunchesAFinaleFirework()
     {
         var fx = new HolidayEffects();
-        fx.Update(Holiday.FourthOfJuly, new(1, [], new(), true, 0), 0, false);
+        fx.Update(Holiday.FourthOfJuly, new(1, [], new(), true, 0), 0, true);
         var opening = fx.Capture()!.Fireworks.Length; Assert.Equal(3, opening);
-        fx.Update(Holiday.FourthOfJuly, new(2, [], new(), false, 0), 0, false);
+        fx.Update(Holiday.FourthOfJuly, new(2, [], new(), false, 0), 0, true);
         var finale = fx.Capture()!.Fireworks[^1];
         Assert.Equal(opening + 1, fx.Capture()!.Fireworks.Length); Assert.Equal(40, finale.Sparks); Assert.Equal(.5, finale.Fuse);
+    }
+
+    [Fact]
+    public void ReducedMotionKeepsTheOpeningFireworksThroughFinishedRallies()
+    {
+        var fx = new HolidayEffects();
+        fx.Update(Holiday.FourthOfJuly, new(1, [], new(), true, 0), 0, false);
+        var opening = fx.Capture()!.Fireworks.ToArray();
+        for (var i = 2; i < 40; i++) fx.Update(Holiday.FourthOfJuly, new(i, [], new(), i % 2 == 0, 0), 1.0 / 60, false);
+        Assert.Equal(opening, fx.Capture()!.Fireworks.ToArray());
     }
 
     [Fact]

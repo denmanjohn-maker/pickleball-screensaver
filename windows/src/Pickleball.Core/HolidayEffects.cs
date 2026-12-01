@@ -119,8 +119,9 @@ public sealed class HolidayEffects
         bursts.RemoveAll(b => b.Age >= BurstDuration);
         foreach (var e in frame.Events)
             AddBurst(e.Position, e.Contact?.Player.Facing ?? 0, e.Contact is null);
-        // Every finished rally gets a finale shell
-        if (holiday == Holiday.FourthOfJuly && lastLive == true && !frame.Live) LaunchFirework(big: true);
+        // Every finished rally gets a finale shell. Under reduced motion it would never age,
+        // so skip it rather than let frozen shells evict the static opening fireworks.
+        if (animate && holiday == Holiday.FourthOfJuly && lastLive == true && !frame.Live) LaunchFirework(big: true);
         lastLive = frame.Live;
 
         if (!animate || dt <= 0) return;

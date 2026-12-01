@@ -57,7 +57,7 @@ public sealed partial class RallyScene : FrameworkElement, IDisposable
         if (!WallpaperOnly) DrawGhosts(dc);
         DrawCourt(dc);
         if (WallpaperOnly) { DrawNet(dc); DrawScanlines(dc); return; }
-        DrawHolidayBursts(dc);
+        DrawHolidayBursts(dc, floor: true);
         DrawShadow(dc);
         DrawFlight(dc, true);
         DrawSprites(dc, true);
@@ -257,7 +257,7 @@ public sealed partial class RallyScene : FrameworkElement, IDisposable
     private void DrawFlight(DrawingContext dc, bool behind)
     {
         var trail = Frame.Match.Trail;
-        if (HolidayKind is { } holiday) { DrawHolidayTrail(dc, holiday, behind); return; }
+        if (HolidayKind is { } holiday) { DrawHolidayTrail(dc, holiday, behind); DrawHolidayBursts(dc, floor: false, behind); return; }
         for (var i = 0; i < trail.Length; i++)
         {
             var p = trail[i]; if (projection!.IsBehindNet(p) != behind) continue;
