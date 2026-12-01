@@ -247,7 +247,7 @@ jobs:
             standard-user and performance acceptance are not certified by these builds.
             Each Windows package has a matching SHA-256 file.
 
-            Downloads and instructions: [download page](https://denmanjohn-maker.github.io/pickleball-screensaver/).
+            Downloads and instructions: [download page](https://pickleball-screensaver.pages.jdtechprojects.net/).
             Acceptance details: [Windows guide](https://github.com/denmanjohn-maker/pickleball-screensaver/blob/main/windows/README.md#evidence-and-outstanding-acceptance).
         run: |
           printf '%s\n' "$RELEASE_NOTES" > "$RUNNER_TEMP/release-notes.md"

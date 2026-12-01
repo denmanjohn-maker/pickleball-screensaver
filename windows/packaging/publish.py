@@ -122,7 +122,7 @@ def main():
             "Both clean theme CABs are included. Maintain.ps1 -Action Classic/Blacklight imports them only when explicitly requested.\n"
             f"{'Signing does not guarantee SmartScreen reputation.' if args.sign else 'Unsigned builds may trigger unknown-publisher or SmartScreen warnings.'}\n"
             "Final Windows 11 desktop, standard-user and performance acceptance is not certified.\n"
-            "Downloads and acceptance details: https://denmanjohn-maker.github.io/pickleball-screensaver/#windows-downloads\n", encoding="utf-8")
+            "Downloads and acceptance details: https://pickleball-screensaver.pages.jdtechprojects.net/#windows-downloads\n", encoding="utf-8")
         for script in ("Maintain.ps1",):
             shutil.copyfile(ROOT / "packaging" / script, directory / script)
         for label in ("Classic", "BlackLight"):
