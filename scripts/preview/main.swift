@@ -15,8 +15,9 @@
 //   --stats        print per-shot log lines and end-of-run aggregates
 //   --sim-only     run the simulation without rendering (fast; for distributions)
 //   --singles / --doubles        force the game format
-//   --appearance=NAME  classic|blacklight|living-court|ink-and-paper|rally-painting|sun-faded-rec-league|saturday-broadcast
+//   --appearance=NAME  classic|blacklight|living-court|ink-and-paper|rally-painting|sun-faded-rec-league|saturday-broadcast|picture-reveal
 //   --blacklight / --classic     legacy appearance overrides
+//   --picture=PATH image hidden under the Picture Reveal court (default: bundled background.png)
 //   --force-drop / --force-drive every third shot is a drop / drive
 //   --force-speedup / --force-lob / --lefty   force those behaviors
 //   --no-runaround time-rich backhands are never run around for a forehand
@@ -96,6 +97,12 @@ if args.contains("--classic")       { view.applyAppearance(.classic) }
 if let value = flagValue("appearance") {
     guard let preset = AppearancePreset(rawValue: value) else { usageError("unknown --appearance=\(value)") }
     view.applyAppearance(preset)
+}
+if let value = flagValue("picture") {
+    guard let image = NSImage(contentsOfFile: value)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        usageError("cannot load --picture=\(value)")
+    }
+    view.previewPicture = image
 }
 if let value = flagValue("motion") {
     guard let motion = CourtMotion(rawValue: value) else { fatalError("bad --motion=\(value)") }

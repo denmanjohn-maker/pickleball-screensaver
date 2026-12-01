@@ -36,7 +36,7 @@ for preset in AppearancePreset.allCases {
 defaults.removePersistentDomain(forName: suite)
 check(AppearancePreset.allCases.map(\.title) ==
       ["Classic", "Black Light", "Living Court", "Ink-and-paper", "Rally Painting",
-       "Sun-Faded Rec League", "Saturday Broadcast"], "Preset catalog differs")
+       "Sun-Faded Rec League", "Saturday Broadcast", "Picture Reveal"], "Preset catalog differs")
 
 let living = ArtEffects()
 let impactFrame = frame(1, events: [.contact(position: origin, facing: 1), .bounce(bounce),
@@ -208,6 +208,68 @@ for n in 0..<600 {
     }
 }
 check(comparedImpact, "Living Court visual comparison did not reach an impact")
+
+func solidImage(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGImage {
+    let ctx = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(red: r, green: g, blue: b, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+    return ctx.makeImage()!
+}
+let red = solidImage(1, 0, 0), blue = solidImage(0, 0, 1)
+
+let reveal = PictureReveal()
+reveal.offer(red, isFallback: true)
+let standIn = reveal.photo
+check(standIn != nil && reveal.usingFallback, "Fallback photo not shown")
+reveal.offer(blue)
+check(reveal.photo !== standIn && !reveal.usingFallback, "Downloaded photo did not replace untouched fallback")
+check(reveal.coverage == 0, "Fresh cover is not fully covered")
+var tick = 0
+for i in 0...120 {
+    tick += 1
+    let x = -0.8 + 1.6 * CGFloat(i) / 120
+    reveal.update(frame: frame(tick, ball: Vec3(x: x, y: 0.3, z: 0.5)), dt: 1 / 60)
+}
+let stripe = reveal.coverage
+check(stripe > 0.02 && stripe < 0.2, "Ball track did not erase a stripe (coverage \(stripe))")
+check(reveal.hasRevealed, "Erasing did not mark the cover as revealed")
+for i in 0...60 {
+    tick += 1
+    reveal.update(frame: frame(tick, ball: Vec3(x: 0, y: 0, z: CGFloat(i) / 60), live: false), dt: 1 / 60)
+}
+check(reveal.coverage == stripe, "Dead ball erased the cover")
+let shown = reveal.photo
+reveal.offer(red)
+check(reveal.photo === shown, "New photo replaced a scratched cover mid-game")
+tick += 1
+reveal.update(frame: frame(tick, ball: Vec3(x: 0, y: 0.3, z: 0.2), games: 1), dt: 1 / 60)
+check(reveal.finale != nil, "Game end did not start the full reveal")
+for _ in 0...120 {
+    tick += 1
+    reveal.update(frame: frame(tick, ball: Vec3(x: 0.5, y: 0.3, z: 0.9), games: 1), dt: 1 / 60)
+}
+check(reveal.finale == 1 && reveal.coverage == stripe, "Full reveal did not hold without erasing")
+tick += 1
+reveal.update(frame: frame(tick, events: [.contact(position: origin, facing: 1)], games: 1), dt: 1 / 60)
+check(reveal.finale == nil && reveal.photo !== shown, "Next game did not swap in the queued photo")
+check(reveal.coverage < 0.01, "Next game did not start covered")
+for i in 0...60 {
+    tick += 1
+    reveal.update(frame: frame(tick, ball: Vec3(x: 0, y: 0.3, z: CGFloat(i) / 60), games: 1), dt: 1 / 60)
+}
+check(reveal.coverage > 0.02, "Second game did not erase")
+reveal.reset()
+check(reveal.coverage == 0 && reveal.finale == nil && reveal.photo != nil, "Reset did not clear the cover")
+
+func revealRender(_ picture: CGImage) -> Data {
+    let view = artView(.pictureReveal)
+    view.previewPicture = picture
+    for n in 0..<1200 { view.step(now: 90 + Double(n) / 60, dt: 1 / 60) }
+    return render(view)
+}
+check(revealRender(red) != revealRender(blue), "Picture Reveal does not show the hidden picture")
 
 for preset in AppearancePreset.allCases {
     for size in [NSSize(width: 320, height: 180), NSSize(width: 1280, height: 720),

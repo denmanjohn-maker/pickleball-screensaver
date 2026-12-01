@@ -37,8 +37,10 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
 - `--sim-only` — run the simulation without rendering; use long durations (600+) with `--stats` for distribution checks
 - `--singles` / `--doubles` — force the game format
 - `--blacklight` — force the neon-on-black theme
-- `--appearance=classic|blacklight|living-court|ink-and-paper|rally-painting` —
+- `--appearance=classic|blacklight|living-court|ink-and-paper|rally-painting|picture-reveal|…` —
   override saved Appearance; `--classic` and `--blacklight` remain supported
+- `--picture=PATH` — image hidden under the Picture Reveal court (default: bundled
+  `background.png`; previews never download photos)
 - `--force-drop` / `--force-drive` — every third shot is a drop / drive
 - `--force-speedup` / `--force-lob` / `--lefty` — force those behaviors
 - `--no-runaround` — time-rich backhands are never run around for a forehand
@@ -86,7 +88,7 @@ live floor bounces without parsing logs.
 **Rendering** — all drawing is done with CoreGraphics in `drawRect`. The view
 renders a perspective-projected pickleball court with animated paddles, a
 scoreboard, and a left-rail widget stack. `AppearancePreset.swift` defines the
-seven mutually exclusive looks and their `Theme` palettes. The Appearance and
+eight mutually exclusive looks and their `Theme` palettes. The Appearance and
 game format are chosen in Options (`ThemeSettings` / `MatchSettings`, existing
 keys `Theme` / `GameFormat`).
 
@@ -98,7 +100,11 @@ rallies, dissolves a finished game over two seconds, and caps history at 96
 strokes of 128 points. Projection-keyed path caches follow resize and rotation.
 `ArtTextures.swift` supplies deterministic paper grain, court-space watercolor
 washes/fibers, and the ink trail. Its noise is independent of simulation
-randomness. Appearance changes, reseeds, and format changes reset visual history.
+randomness. `PictureReveal.swift` owns Picture Reveal: a court-space gray mask
+the ball's ground track erases during live play, warped with the photo onto the
+projected court by Core Image (cached per mask revision/projection). A game end
+shows the full photo; the next game's first contact swaps in a queued photo from
+`PictureProvider` (picsum.photos, full-screen saver only). Appearance changes, reseeds, and format changes reset visual history.
 
 Framing is cached for the whole rotation envelope; sprites and trails are
 layered relative to the camera's side of the net. Team colors are stable
@@ -126,3 +132,4 @@ High lobs use a flight-aware, eased zoom; Reduce motion uses fixed extra headroo
 | Weather | `https://api.open-meteo.com/v1/forecast` | No |
 | Geocoding | `https://geocoding-api.open-meteo.com/v1/search` | No |
 | Tournaments | `https://pickleballtournamentapi.com/api/tournaments` | No |
+| Picture Reveal photos | `https://picsum.photos/seed/<random>/640/1408` | No |
