@@ -403,6 +403,13 @@ class PickleballScreensaverView: ScreenSaverView {
     }
 
     private func drawContactHalos(ctx: CGContext, behindNet: Bool) {
+        if let h = appearancePreset.holiday {
+            // Airborne contact bursts layer with the trail on their own side of the net
+            holiday.drawBursts(ctx, holiday: h, theme: theme, project: proj,
+                               pixelsPerFoot: { self.ppf(atWx: $0.x, atWz: $0.z) }, floor: false,
+                               behindNet: behindNet, isBehindNet: isBehindNet)
+            return
+        }
         guard appearancePreset == .livingCourt else { return }
         art.drawHalos(ctx, theme: theme, behindNet: behindNet, project: proj,
                       pixelsPerFoot: { self.ppf(atWx: $0.x, atWz: $0.z) }, isBehindNet: isBehindNet)
@@ -535,8 +542,9 @@ class PickleballScreensaverView: ScreenSaverView {
         drawGhosts(ctx: ctx)
         drawCourt(ctx: ctx)
         if let h = appearancePreset.holiday {
+            // Bounce decals lie on the floor, under the net and sprites
             holiday.drawBursts(ctx, holiday: h, theme: theme, project: proj,
-                               pixelsPerFoot: { self.ppf(atWx: $0.x, atWz: $0.z) })
+                               pixelsPerFoot: { self.ppf(atWx: $0.x, atWz: $0.z) }, floor: true)
         }
         drawBallShadow(ctx: ctx)
         drawTrail(ctx: ctx, behindNet: true)

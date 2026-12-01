@@ -122,8 +122,9 @@ final class HolidayEffects {
             case .bounce(let position): addBurst(position, facing: 0, bounce: true)
             }
         }
-        // Every finished rally gets a finale shell
-        if holiday == .fourthOfJuly, lastLive == true, !frame.live {
+        // Every finished rally gets a finale shell. Under Reduce motion it would never
+        // age, and frozen shells would evict the static opening fireworks.
+        if animate, holiday == .fourthOfJuly, lastLive == true, !frame.live {
             launchFirework(big: true)
         }
         lastLive = frame.live
@@ -671,12 +672,17 @@ final class HolidayEffects {
 
     // MARK: Floor bursts (live impacts)
 
+    /// `floor` picks bounce decals (true) or airborne contact bursts (false); nil draws both.
+    /// Contact bursts pass `behindNet` and `isBehindNet` so each side draws in its own layer.
     func drawBursts(_ ctx: CGContext, holiday: Holiday, theme: Theme, project: (Vec3) -> CGPoint,
-                    pixelsPerFoot: (Vec3) -> CGFloat) {
+                    pixelsPerFoot: (Vec3) -> CGFloat, floor: Bool? = nil,
+                    behindNet: Bool? = nil, isBehindNet: ((Vec3) -> Bool)? = nil) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         ctx.setLineCap(.round)
         for burst in bursts {
+            if let floor, burst.bounce != floor { continue }
+            if let behindNet, let isBehindNet, isBehindNet(burst.position) != behindNet { continue }
             let k = burst.age / Self.burstDuration
             let fade = 1 - smoothstep(k)
             let pos = burst.position
