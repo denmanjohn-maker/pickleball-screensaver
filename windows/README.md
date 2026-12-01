@@ -15,7 +15,7 @@ acceptance remains outstanding. Existing macOS-only `v1.6` is not overwritten.
 
 ## Downloads
 
-Use the [Windows download page](https://denmanjohn-maker.github.io/pickleball-screensaver/#windows-downloads)
+Use the [Windows download page](https://pickleball-screensaver.pages.jdtechprojects.net/#windows-downloads)
 or [GitHub Releases](https://github.com/denmanjohn-maker/pickleball-screensaver/releases).
 Windows downloads first appear with a new shared release; before that the
 page's Windows links open the Releases listing rather than missing assets.

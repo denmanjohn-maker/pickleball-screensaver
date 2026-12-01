@@ -75,7 +75,7 @@ is changed or reset. Retry the failed release after correcting the secrets;
 rebuilding or changing the signing certificates does not fix this error.
 
 The download page at
-https://denmanjohn-maker.github.io/pickleball-screensaver/ is GitHub Pages
+https://pickleball-screensaver.pages.jdtechprojects.net/ (custom domain set by `docs/CNAME`) is GitHub Pages
 serving the `docs/` folder — enable it once under **Settings → Pages →
 Deploy from a branch → `main` / `docs`**.
 
