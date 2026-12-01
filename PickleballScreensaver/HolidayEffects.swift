@@ -143,7 +143,7 @@ final class HolidayEffects {
             fireworks.removeAll { $0.finished }
             fireworkTimer -= dt
             if fireworkTimer <= 0 {
-                fireworkTimer = rng.range(0.9, 2.2)
+                fireworkTimer = rng.range(0.6, 1.5)
                 launchFirework(big: false)
             }
         }
@@ -172,6 +172,8 @@ final class HolidayEffects {
             fireworks[fireworks.count - 1].age = fireworks[fireworks.count - 1].fuse + 0.35
             launchFirework(big: false)
             fireworks[fireworks.count - 1].age = fireworks[fireworks.count - 1].fuse * 0.5
+            launchFirework(big: false)
+            fireworks[fireworks.count - 1].age = fireworks[fireworks.count - 1].fuse + 0.9
         }
     }
 
@@ -202,9 +204,9 @@ final class HolidayEffects {
         fireworks.append(Firework(x: big ? rng.range(0.55, 0.80) : rng.range(0.34, 0.96),
                                   burstY: big ? rng.range(0.72, 0.86) : rng.range(0.62, 0.92),
                                   fuse: big ? 0.5 : rng.range(0.7, 1.1),
-                                  radius: big ? 0.20 : rng.range(0.07, 0.13),
+                                  radius: big ? 0.24 : rng.range(0.11, 0.18),
                                   tint: min(3, Int(rng.unit() * 4)),
-                                  sparks: big ? 36 : 22))
+                                  sparks: big ? 40 : 28))
     }
 
     // MARK: Palette helpers
@@ -427,12 +429,12 @@ final class HolidayEffects {
             let tail = CGPoint(x: center.x + cos(a) * radius * 0.72, y: center.y + sin(a) * radius * 0.72 - droop * 0.6)
             let tint = s.isMultiple(of: 3) ? f.tint + 1 : f.tint
             ctx.setStrokeColor(fireworkColor(tint, 0.9 * fade))
-            ctx.setLineWidth(max(1, scale * 0.003))
+            ctx.setLineWidth(max(1.2, scale * 0.0045))
             ctx.move(to: tail)
             ctx.addLine(to: tip)
             ctx.strokePath()
             let twinkle = 0.5 + 0.5 * sin(f.age * 25 + CGFloat(s))
-            let r = max(0.8, scale * 0.0028) * (0.6 + 0.6 * twinkle)
+            let r = max(1, scale * 0.0042) * (0.6 + 0.6 * twinkle)
             ctx.setFillColor(fireworkColor(tint, fade))
             ctx.fillEllipse(in: CGRect(x: tip.x - r, y: tip.y - r, width: r * 2, height: r * 2))
         }
