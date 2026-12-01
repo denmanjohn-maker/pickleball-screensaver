@@ -214,9 +214,9 @@ public sealed partial class RallyScene
             var tip = Up(center, Math.Cos(a) * radius, Math.Sin(a) * radius - droop);
             var tail = Up(center, Math.Cos(a) * radius * .72, Math.Sin(a) * radius * .72 - droop * .6);
             var tint = s % 3 == 0 ? f.Tint + 1 : f.Tint;
-            dc.DrawLine(RoundPen(FireworkColor(tint, .9 * fade), Math.Max(1, scale * .003)), tail, tip);
+            dc.DrawLine(RoundPen(FireworkColor(tint, .9 * fade), Math.Max(1.2, scale * .0045)), tail, tip);
             var twinkle = .5 + .5 * Math.Sin(f.Age * 25 + s);
-            var r = Math.Max(.8, scale * .0028) * (.6 + .6 * twinkle);
+            var r = Math.Max(1, scale * .0042) * (.6 + .6 * twinkle);
             dc.DrawEllipse(FireworkColor(tint, fade), null, tip, r, r);
         }
     }

@@ -133,7 +133,7 @@ public sealed class HolidayEffects
             for (var i = 0; i < fireworks.Count; i++) fireworks[i] = fireworks[i] with { Age = fireworks[i].Age + dt };
             fireworks.RemoveAll(f => f.Finished);
             fireworkTimer -= dt;
-            if (fireworkTimer <= 0) { fireworkTimer = rng.Range(.9, 2.2); LaunchFirework(big: false); }
+            if (fireworkTimer <= 0) { fireworkTimer = rng.Range(.6, 1.5); LaunchFirework(big: false); }
         }
     }
 
@@ -158,6 +158,7 @@ public sealed class HolidayEffects
         // Open on a sky that is already celebrating
         LaunchFirework(big: false); fireworks[^1] = fireworks[^1] with { Age = fireworks[^1].Fuse + .35 };
         LaunchFirework(big: false); fireworks[^1] = fireworks[^1] with { Age = fireworks[^1].Fuse * .5 };
+        LaunchFirework(big: false); fireworks[^1] = fireworks[^1] with { Age = fireworks[^1].Fuse + .9 };
     }
 
     private SkyParticle MakeParticle(Holiday holiday, bool entering)
@@ -195,8 +196,8 @@ public sealed class HolidayEffects
         var x = big ? rng.Range(.55, .80) : rng.Range(.34, .96);
         var burstY = big ? rng.Range(.72, .86) : rng.Range(.62, .92);
         var fuse = big ? .5 : rng.Range(.7, 1.1);
-        var radius = big ? .20 : rng.Range(.07, .13);
+        var radius = big ? .24 : rng.Range(.11, .18);
         var tint = Math.Min(3, (int)(rng.Unit() * 4));
-        fireworks.Add(new(x, burstY, fuse, radius, tint, big ? 36 : 22));
+        fireworks.Add(new(x, burstY, fuse, radius, tint, big ? 40 : 28));
     }
 }

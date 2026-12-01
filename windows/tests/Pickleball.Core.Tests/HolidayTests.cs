@@ -78,10 +78,10 @@ public sealed class HolidayTests
     {
         var fx = new HolidayEffects();
         fx.Update(Holiday.FourthOfJuly, new(1, [], new(), true, 0), 0, false);
-        var opening = fx.Capture()!.Fireworks.Length; Assert.Equal(2, opening);
+        var opening = fx.Capture()!.Fireworks.Length; Assert.Equal(3, opening);
         fx.Update(Holiday.FourthOfJuly, new(2, [], new(), false, 0), 0, false);
         var finale = fx.Capture()!.Fireworks[^1];
-        Assert.Equal(opening + 1, fx.Capture()!.Fireworks.Length); Assert.Equal(36, finale.Sparks); Assert.Equal(.5, finale.Fuse);
+        Assert.Equal(opening + 1, fx.Capture()!.Fireworks.Length); Assert.Equal(40, finale.Sparks); Assert.Equal(.5, finale.Fuse);
     }
 
     [Fact]
