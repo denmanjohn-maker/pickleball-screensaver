@@ -36,7 +36,95 @@ for preset in AppearancePreset.allCases {
 defaults.removePersistentDomain(forName: suite)
 check(AppearancePreset.allCases.map(\.title) ==
       ["Classic", "Black Light", "Living Court", "Ink-and-paper", "Rally Painting",
-       "Sun-Faded Rec League", "Saturday Broadcast", "Picture Reveal"], "Preset catalog differs")
+       "Sun-Faded Rec League", "Saturday Broadcast", "Picture Reveal",
+       "Love Match", "Haunted Court", "Candy Cane Classic", "Star-Spangled Smash", "Holiday Auto"],
+      "Preset catalog differs")
+check(ThemeSettings(theme: "fourth-of-july").appearance == .fourthOfJuly, "4th of July saved identifier changed")
+check(ThemeSettings(theme: "holiday-auto").appearance == .holidayAuto, "Holiday Auto saved identifier changed")
+
+// Holiday Auto wears each holiday for its whole month, Classic otherwise
+var utc = Calendar(identifier: .gregorian)
+utc.timeZone = TimeZone(secondsFromGMT: 0)!
+func day(_ y: Int, _ m: Int, _ d: Int, _ hour: Int = 12) -> Date {
+    utc.date(from: DateComponents(year: y, month: m, day: d, hour: hour))!
+}
+let byMonth: [AppearancePreset] = [.classic, .valentines, .classic, .classic, .classic, .classic,
+                                   .fourthOfJuly, .classic, .classic, .halloween, .classic, .christmas]
+for (i, expected) in byMonth.enumerated() {
+    for d in [1, 15, 28] {
+        check(AppearancePreset.holidayAuto.resolved(on: day(2026, i + 1, d), calendar: utc) == expected,
+              "Holiday Auto month \(i + 1) day \(d) is not \(expected)")
+    }
+}
+check(AppearancePreset.holidayAuto.resolved(on: day(2028, 2, 29), calendar: utc) == .valentines, "Leap day lost Valentine's")
+check(AppearancePreset.holidayAuto.resolved(on: day(2026, 12, 31, 23), calendar: utc) == .christmas, "New Year's Eve lost Christmas")
+check(AppearancePreset.holidayAuto.resolved(on: day(2027, 1, 1, 0), calendar: utc) == .classic, "New Year kept Christmas")
+check(AppearancePreset.holidayAuto.resolved(on: day(2026, 10, 31, 23), calendar: utc) == .halloween, "Halloween night lost")
+for preset in AppearancePreset.allCases where preset != .holidayAuto {
+    check(preset.resolved(on: day(2026, 10, 3), calendar: utc) == preset, "\(preset) resolved to another look")
+}
+check(AppearancePreset.allCases.compactMap(\.holiday).count == Holiday.allCases.count, "Holiday mapping incomplete")
+// The month table is Gregorian even when the user's preferred calendar is not
+for identifier in [Calendar.Identifier.hebrew, .islamicUmmAlQura, .chinese] {
+    var other = Calendar(identifier: identifier)
+    other.timeZone = utc.timeZone
+    check(AppearancePreset.holidayAuto.resolved(on: day(2026, 12, 15), calendar: other) == .christmas,
+          "\(identifier) calendar lost Christmas")
+    check(AppearancePreset.holidayAuto.resolved(on: day(2026, 3, 15), calendar: other) == .classic,
+          "\(identifier) calendar picked a holiday in March")
+}
+// The month boundary follows the calendar's time zone
+var tokyo = utc
+tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+check(AppearancePreset.holidayAuto.resolved(on: day(2026, 11, 30, 20), calendar: tokyo) == .christmas,
+      "Holiday Auto ignored the local time zone")
+
+// Holiday effects: bounded, deduplicated, resettable, and draw without mutating
+let festive = HolidayEffects()
+// Built here: top-level globals declared later in this file are not yet initialized
+let festiveImpacts = frame(1, events: [.contact(position: origin, facing: 1), .bounce(bounce),
+                                       .contact(position: bounce, facing: -1)])
+for h in Holiday.allCases {
+    festive.reset()
+    festive.update(holiday: h, frame: festiveImpacts, dt: 1 / 60, animate: true)
+    check(festive.bursts.count == 3, "\(h) dropped impacts")
+    festive.update(holiday: h, frame: festiveImpacts, dt: 1, animate: true)
+    check(festive.bursts.count == 3 && festive.bursts[0].age == 0,
+          "\(h) replayed a duplicate frame")
+    for n in 2...600 {
+        let events: [ArtEvent] = n.isMultiple(of: 3) ? [.contact(position: origin, facing: 1), .bounce(bounce)] : []
+        festive.update(holiday: h, frame: frame(n, events: events, live: n % 120 < 100), dt: 1 / 30, animate: true)
+        check(festive.bursts.count <= HolidayEffects.maxBursts, "\(h) burst limit exceeded")
+        check(festive.sky.count <= HolidayEffects.maxSky, "\(h) sky limit exceeded")
+        check(festive.fireworks.count <= HolidayEffects.maxFireworks, "\(h) firework limit exceeded")
+    }
+    check(h != .fourthOfJuly || !festive.fireworks.isEmpty, "No fireworks on the 4th")
+    check(h == .fourthOfJuly || !festive.sky.isEmpty, "\(h) sky is empty")
+    let still = festive.time
+    festive.update(holiday: h, frame: frame(601), dt: 1 / 30, animate: false)
+    check(festive.time == still, "Reduce motion advanced \(h) decor")
+    // Finished rallies under Reduce motion must not add frozen finale shells
+    let frozen = festive.fireworks.map(\.age)
+    for n in 602...640 {
+        festive.update(holiday: h, frame: frame(n, live: n.isMultiple(of: 2)), dt: 1 / 30, animate: false)
+    }
+    check(festive.fireworks.map(\.age) == frozen, "Reduce motion changed \(h) fireworks")
+    let draw: (CGContext) -> Void = { ctx in
+        festive.drawSky(ctx, holiday: h, bounds: CGRect(x: 0, y: 0, width: 320, height: 180))
+        festive.drawCourtDecor(ctx, holiday: h, project: { CGPoint(x: 80 + $0.x * 100, y: 20 + $0.z * 130 + $0.y * 60) })
+        festive.drawBursts(ctx, holiday: h, theme: AppearancePreset.classic.theme,
+                           project: { CGPoint(x: 80 + $0.x * 100, y: 20 + $0.z * 130 + $0.y * 60) },
+                           pixelsPerFoot: { _ in 8 })
+        festive.drawBall(ctx, holiday: h, theme: AppearancePreset.classic.theme,
+                         center: CGPoint(x: 160, y: 90), radius: 12, spin: 0.7)
+    }
+    let sky = festive.sky.count, bursts = festive.bursts.count
+    check(bitmap(draw: draw) == bitmap(draw: draw) && festive.sky.count == sky && festive.bursts.count == bursts,
+          "\(h) redraw mutated decor")
+    festive.reset()
+    check(festive.sky.isEmpty && festive.bursts.isEmpty && festive.fireworks.isEmpty && festive.time == 0,
+          "\(h) reset left decor")
+}
 
 let living = ArtEffects()
 let impactFrame = frame(1, events: [.contact(position: origin, facing: 1), .bounce(bounce),
@@ -208,6 +296,22 @@ for n in 0..<600 {
     }
 }
 check(comparedImpact, "Living Court visual comparison did not reach an impact")
+
+let autoView = artView(.holidayAuto)
+check(autoView.selectedPreset == .holidayAuto && autoView.appearancePreset == .halloween,
+      "Holiday Auto did not resolve October to Haunted Court")
+autoView.previewDate = Date(timeIntervalSince1970: 1_796_083_200)   // 2026-12-01
+check(autoView.appearancePreset == .christmas, "Holiday Auto did not roll over to December")
+autoView.previewDate = Date(timeIntervalSince1970: 1_798_761_600)   // 2027-01-01
+check(autoView.appearancePreset == .classic, "Holiday Auto did not return to Classic")
+for preset in [AppearancePreset.valentines, .halloween, .christmas, .fourthOfJuly] {
+    let plain = artView(.classic), festive = artView(preset)
+    for n in 0..<240 {
+        plain.step(now: 90 + Double(n) / 60, dt: 1 / 60)
+        festive.step(now: 90 + Double(n) / 60, dt: 1 / 60)
+    }
+    check(render(plain) != render(festive), "\(preset) is not visibly rendered")
+}
 
 func solidImage(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGImage {
     let ctx = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,

@@ -37,8 +37,10 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
 - `--sim-only` — run the simulation without rendering; use long durations (600+) with `--stats` for distribution checks
 - `--singles` / `--doubles` — force the game format
 - `--blacklight` — force the neon-on-black theme
-- `--appearance=classic|blacklight|living-court|ink-and-paper|rally-painting|picture-reveal|…` —
+- `--appearance=classic|blacklight|living-court|ink-and-paper|rally-painting|picture-reveal|valentines|halloween|christmas|fourth-of-july|holiday-auto|…` —
   override saved Appearance; `--classic` and `--blacklight` remain supported
+- `--date=YYYY-MM-DD` — synthetic calendar date (UTC) for the clock, daily drill, and
+  Holiday Auto's month (seeded runs otherwise use a fixed October day)
 - `--picture=PATH` — image hidden under the Picture Reveal court (default: bundled
   `background.png`; previews never download photos)
 - `--force-drop` / `--force-drive` — every third shot is a drop / drive
@@ -59,7 +61,7 @@ is checked against the actual integer display-step count, including fractional
 durations. Simulation tunables
 are forwarded from the view to `RallyEngine`.
 
-`scripts/preview/theme-shots.sh` regenerates the download page's seven appearance
+`scripts/preview/theme-shots.sh` regenerates the download page's eleven appearance
 screenshots. All but Rally Painting use the same seed and frame; Rally Painting
 uses a later frame to show accumulated artwork. All use no-spin framing.
 Defaults are seed 42, frame 210 (about 7 seconds), and painting frame 3000
@@ -88,7 +90,10 @@ live floor bounces without parsing logs.
 **Rendering** — all drawing is done with CoreGraphics in `drawRect`. The view
 renders a perspective-projected pickleball court with animated paddles, a
 scoreboard, and a left-rail widget stack. `AppearancePreset.swift` defines the
-eight mutually exclusive looks and their `Theme` palettes. The Appearance and
+thirteen mutually exclusive choices and their `Theme` palettes. Holiday Auto
+resolves by month (Feb/Jul/Oct/Dec → Love Match/Star-Spangled Smash/Haunted
+Court/Candy Cane Classic, else Classic); the view keeps `selectedPreset` and the
+drawn `appearancePreset`, re-resolving at minute boundaries and on `previewDate`. The Appearance and
 game format are chosen in Options (`ThemeSettings` / `MatchSettings`, existing
 keys `Theme` / `GameFormat`).
 
@@ -105,6 +110,11 @@ the ball's ground track erases during live play, warped with the photo onto the
 projected court by Core Image (cached per mask revision/projection). A game end
 shows the full photo; the next game's first contact swaps in a queued photo from
 `PictureProvider` (picsum.photos, full-screen saver only). Appearance changes, reseeds, and format changes reset visual history.
+`HolidayEffects.swift` owns the four holiday looks: sky decor (hearts, bats and
+moon, snow, fireworks), court decals, net decorations, impact bursts, and costumed
+ball/trail renderers. It reads the same `ArtFrame` events, uses its own SplitMix64
+RNG (never the rally RNG), caps sky/burst/firework counts, and freezes the sky
+under Reduce motion.
 
 Framing is cached for the whole rotation envelope; sprites and trails are
 layered relative to the camera's side of the net. Team colors are stable

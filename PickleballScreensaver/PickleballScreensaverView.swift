@@ -53,8 +53,8 @@ class PickleballScreensaverView: ScreenSaverView {
     var lobProb:         CGFloat { get { engine.lobProb }         set { engine.lobProb = newValue } }
     var runAroundProb:   CGFloat { get { engine.runAroundProb }   set { engine.runAroundProb = newValue } }
     var simStats: ((String) -> Void)? { get { engine.statsSink } set { engine.statsSink = newValue } }
-    func reseed(_ seed: UInt64) { engine.reseed(seed); art.reset(); reveal.reset() }
-    func setFormat(_ f: GameFormat) { engine.setFormat(f); art.reset(); reveal.reset() }
+    func reseed(_ seed: UInt64) { engine.reseed(seed); art.reset(); reveal.reset(); holiday.reset() }
+    func setFormat(_ f: GameFormat) { engine.setFormat(f); art.reset(); reveal.reset(); holiday.reset() }
 
     // Camera — 10 ft behind the near-left court corner (on the center-corner diagonal,
     // extended), looking down 45° at the court center
@@ -69,8 +69,12 @@ class PickleballScreensaverView: ScreenSaverView {
     private let ballRFt: CGFloat = 0.121 * 3.5               // regulation 1.45 in radius, drawn 3.5x
     private var minBallPx: CGFloat { max(2.0, bounds.height * 0.004) }   // keep the ball visible at the far court
 
+    /// The saved choice; Holiday Auto resolves to a different `appearancePreset` by month.
+    private(set) var selectedPreset: AppearancePreset = .classic
+    /// The appearance actually drawn.
     private(set) var appearancePreset: AppearancePreset = .classic
     private let art = ArtEffects()
+    private let holiday = HolidayEffects()
     private var artFrameNumber = 0
 
     // Picture Reveal: hidden photo uncovered by the ball's ground track
@@ -83,11 +87,20 @@ class PickleballScreensaverView: ScreenSaverView {
     private var theme: Theme = .classic
 
     func applyAppearance(_ preset: AppearancePreset) {
+        selectedPreset = preset
+        resolveAppearance()
+    }
+
+    /// Re-resolves Holiday Auto against today's month (the preview clock when set).
+    private func resolveAppearance() {
+        let calendar = previewDate == nil ? Calendar.current : Self.previewCalendar
+        let preset = selectedPreset.resolved(on: previewDate ?? Date(), calendar: calendar)
         guard appearancePreset != preset else { return }
         appearancePreset = preset
         theme = preset.theme
         art.reset()
         reveal.reset()
+        holiday.reset()
         // Photos are downloaded only by the full-screen saver, never previews.
         pictureProvider = preset == .pictureReveal && !isPreview ? PictureProvider() : nil
         ghosts.removeAll()
@@ -140,6 +153,7 @@ class PickleballScreensaverView: ScreenSaverView {
     }
     var previewDate: Date? {
         didSet {
+            if selectedPreset == .holidayAuto { resolveAppearance() }
             guard (oldValue == nil) != (previewDate == nil) else { return }
             let calendar: Calendar? = previewDate == nil ? nil : Self.previewCalendar
             timeFmt = Self.overlayFormatter("h:mm a", calendar: calendar)
@@ -330,6 +344,7 @@ class PickleballScreensaverView: ScreenSaverView {
         if minuteMark != lastMinuteMark {
             lastMinuteMark = minuteMark
             if rotates { spinT = 0 }
+            if selectedPreset == .holidayAuto { resolveAppearance() }   // month rollover
         }
         if !rotates { spinT = -1; courtYaw = 0 }
         if spinT >= 0 {
@@ -358,7 +373,7 @@ class PickleballScreensaverView: ScreenSaverView {
 
     private func updateArt(dt: CGFloat) {
         guard appearancePreset == .livingCourt || appearancePreset == .rallyPainting
-              || appearancePreset == .pictureReveal else { return }
+              || appearancePreset == .pictureReveal || appearancePreset.holiday != nil else { return }
         artFrameNumber += 1
         let events: [ArtEvent] = engine.frameEvents.map {
             switch $0 {
@@ -369,6 +384,11 @@ class PickleballScreensaverView: ScreenSaverView {
         let frame = ArtFrame(number: artFrameNumber, events: events, ball: engine.ball,
                              live: engine.phase != .dead && engine.phase != .betweenPoints,
                              games: engine.nearGames + engine.farGames)
+        if let h = appearancePreset.holiday {
+            holiday.update(holiday: h, frame: frame, dt: dt,
+                           animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            return
+        }
         guard appearancePreset == .pictureReveal else {
             art.update(preset: appearancePreset, frame: frame, dt: dt)
             return
@@ -383,6 +403,13 @@ class PickleballScreensaverView: ScreenSaverView {
     }
 
     private func drawContactHalos(ctx: CGContext, behindNet: Bool) {
+        if let h = appearancePreset.holiday {
+            // Airborne contact bursts layer with the trail on their own side of the net
+            holiday.drawBursts(ctx, holiday: h, theme: theme, project: proj,
+                               pixelsPerFoot: { self.ppf(atWx: $0.x, atWz: $0.z) }, floor: false,
+                               behindNet: behindNet, isBehindNet: isBehindNet)
+            return
+        }
         guard appearancePreset == .livingCourt else { return }
         art.drawHalos(ctx, theme: theme, behindNet: behindNet, project: proj,
                       pixelsPerFoot: { self.ppf(atWx: $0.x, atWz: $0.z) }, isBehindNet: isBehindNet)
@@ -514,6 +541,11 @@ class PickleballScreensaverView: ScreenSaverView {
         drawBackground(ctx: ctx, rect: rect)
         drawGhosts(ctx: ctx)
         drawCourt(ctx: ctx)
+        if let h = appearancePreset.holiday {
+            // Bounce decals lie on the floor, under the net and sprites
+            holiday.drawBursts(ctx, holiday: h, theme: theme, project: proj,
+                               pixelsPerFoot: { self.ppf(atWx: $0.x, atWz: $0.z) }, floor: true)
+        }
         drawBallShadow(ctx: ctx)
         drawTrail(ctx: ctx, behindNet: true)
         drawContactHalos(ctx: ctx, behindNet: true)
@@ -602,6 +634,9 @@ class PickleballScreensaverView: ScreenSaverView {
                 startCenter: CGPoint(x: rect.midX, y: rect.height * 0.60), startRadius: 0,
                 endCenter:   CGPoint(x: rect.midX, y: rect.height * 0.60),
                 endRadius: max(rect.width, rect.height) * 0.7, options: [])
+        }
+        if let h = appearancePreset.holiday {
+            holiday.drawSky(ctx, holiday: h, bounds: rect)
         }
     }
 
@@ -744,6 +779,9 @@ class PickleballScreensaverView: ScreenSaverView {
         } else {
             art.drawFloor(ctx, preset: appearancePreset, theme: theme, project: proj,
                           courtCorners: [proj(-1, 0, 0), proj(1, 0, 0), proj(1, 1, 0), proj(-1, 1, 0)])
+            if let h = appearancePreset.holiday {
+                holiday.drawCourtDecor(ctx, holiday: h, project: proj)
+            }
         }
         ctx.restoreGState()
 
@@ -770,6 +808,16 @@ class PickleballScreensaverView: ScreenSaverView {
         if theme.glowStrength > 0 {
             ctx.endTransparencyLayer()
             ctx.restoreGState()
+        }
+        if appearancePreset == .christmas {
+            let c = [proj(-1, 0, 0), proj(1, 0, 0), proj(1, 1, 0), proj(-1, 1, 0)]
+            holiday.drawCandyCaneLines(ctx, segments: [
+                (c[0], c[1]), (c[1], c[2]), (c[2], c[3]), (c[3], c[0]),
+                (proj(-1, kitchenNearZ, 0), proj(1, kitchenNearZ, 0)),
+                (proj(-1, kitchenFarZ, 0), proj(1, kitchenFarZ, 0)),
+                (proj(0, 0, 0), proj(0, kitchenNearZ, 0)),
+                (proj(0, kitchenFarZ, 0), proj(0, 1, 0)),
+            ], width: 2.5, dash: max(3, bounds.height * 0.009))
         }
     }
 
@@ -829,6 +877,9 @@ class PickleballScreensaverView: ScreenSaverView {
         }
         ctx.strokePath()
         if theme.glowStrength > 0 { ctx.restoreGState() }
+        if let h = appearancePreset.holiday {
+            holiday.drawNetDecor(ctx, holiday: h, project: proj, scale: bounds.height)
+        }
 
         // Posts: center + sides
         drawPost(ctx, atX: 0)
@@ -876,6 +927,16 @@ class PickleballScreensaverView: ScreenSaverView {
             return
         }
         let count = trailPoints.count
+        if let h = appearancePreset.holiday {
+            var points: [HolidayTrailPoint] = []
+            for (i, t) in trailPoints.enumerated() where isBehindNet(t) == behindNet {
+                points.append(HolidayTrailPoint(point: proj(t),
+                                                radius: max(minBallPx, ballRFt * ppf(atWx: t.x, atWz: t.z)),
+                                                frac: CGFloat(i) / CGFloat(count), index: i))
+            }
+            holiday.drawTrail(ctx, holiday: h, points: points)
+            return
+        }
         for (i, t) in trailPoints.enumerated() {
             guard isBehindNet(t) == behindNet else { continue }
             let frac = CGFloat(i) / CGFloat(count)
@@ -894,6 +955,10 @@ class PickleballScreensaverView: ScreenSaverView {
         let s = ppf(atWx: ball.x, atWz: ball.z)
         let r: CGFloat = max(minBallPx, ballRFt * s)
         let rim: CGFloat = max(0.6, r * 0.09)
+        if let h = appearancePreset.holiday {
+            holiday.drawBall(ctx, holiday: h, theme: theme, center: p, radius: r, spin: engine.ballSpin)
+            return
+        }
 
         // Under black light the ball itself glows
         if theme.glowStrength > 0 {
@@ -1534,7 +1599,10 @@ class PickleballScreensaverView: ScreenSaverView {
         let score = NSMutableAttributedString()
         score.append(NSAttributedString(string: "TEAM A  ",
             attributes: textAttrs(size * 0.50, .semibold, alpha: 0.90, color: theme.teamA)))
-        score.append(NSAttributedString(string: "\(engine.nearScore)  –  \(engine.farScore)", attributes: scoreAttrs))
+        // Love Match calls a zero what tennis does
+        let call: (Int) -> String = { self.appearancePreset == .valentines && $0 == 0 ? "LOVE" : "\($0)" }
+        score.append(NSAttributedString(string: "\(call(engine.nearScore))  –  \(call(engine.farScore))",
+                                        attributes: scoreAttrs))
         score.append(NSAttributedString(string: "  TEAM B",
             attributes: textAttrs(size * 0.50, .semibold, alpha: 0.90, color: theme.teamB)))
         let sz = score.size()
