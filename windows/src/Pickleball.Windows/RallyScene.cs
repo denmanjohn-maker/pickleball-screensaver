@@ -388,10 +388,10 @@ public sealed partial class RallyScene : FrameworkElement, IDisposable
         string Call(int score) => preset == "valentines" && score == 0 ? "LOVE" : score.ToString(CultureInfo.InvariantCulture);
         var scores = Formatted($"{Call(m.NearScore)}  –  {Call(m.FarScore)}", scoreSize * .85, palette.Text, true);
         var teamB = Formatted("  TEAM B", scoreSize * .5, palette.TeamB, true);
-        var scoreX = projection.Scene.CenterX - (teamA.Width + scores.Width + teamB.Width) / 2;
+        var scoreX = projection.Scene.CenterX - (teamA.WidthIncludingTrailingWhitespace + scores.WidthIncludingTrailingWhitespace + teamB.WidthIncludingTrailingWhitespace) / 2;
         dc.DrawText(teamA, new(scoreX, pill.Y + pad));
-        dc.DrawText(scores, new(scoreX + teamA.Width, pill.Y + pad - scoreSize * .15));
-        dc.DrawText(teamB, new(scoreX + teamA.Width + scores.Width, pill.Y + pad));
+        dc.DrawText(scores, new(scoreX + teamA.WidthIncludingTrailingWhitespace, pill.Y + pad - scoreSize * .15));
+        dc.DrawText(teamB, new(scoreX + teamA.WidthIncludingTrailingWhitespace + scores.WidthIncludingTrailingWhitespace, pill.Y + pad));
         var call = $"{(m.NearServing ? "A" : "B")} SERVES   {(m.NearServing ? m.NearScore : m.FarScore)} – {(m.NearServing ? m.FarScore : m.NearScore)}"
             + (Frame.Settings.Format == "doubles" ? $" – {m.ServerNumber}" : "");
         Text(dc, call, pill.X + pad, pill.Bottom + u * .008, u * .017, palette.Accent, pill.Width);
