@@ -10,10 +10,6 @@ on:
       - 'Makefile'
       - '.github/workflows/regressions.yml'
       - '.github/workflows/release.yml'
-      - '.github/workflows/windows-build.yml'
-      - '.github/workflows/windows-foundation.yml'
-      - 'windows/packaging/**'
-      - 'windows/Directory.Build.props'
   push:
     branches: [main]
     paths:
@@ -24,10 +20,6 @@ on:
       - 'Makefile'
       - '.github/workflows/regressions.yml'
       - '.github/workflows/release.yml'
-      - '.github/workflows/windows-build.yml'
-      - '.github/workflows/windows-foundation.yml'
-      - 'windows/packaging/**'
-      - 'windows/Directory.Build.props'
   workflow_dispatch: {}
 
 permissions:

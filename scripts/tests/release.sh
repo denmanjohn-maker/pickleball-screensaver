@@ -92,22 +92,21 @@ grep -Fq "HTTP 401" "$work/output"
 check notarize success 0 "Submitted fixture.zip as fixture-id"
 grep -Fq "notarytool wait fixture-id" "$CALL_LOG"
 echo "All macOS notarization regression checks passed"
-export RUNNER_TEMP="$work" RELEASE_TAG="v2.3" RELEASE_NOTES="Unsigned Windows installation instructions"
-touch "$work/first.msi" "$work/portable build.zip"
+export RUNNER_TEMP="$work" RELEASE_TAG="v2.3" RELEASE_NOTES="macOS installation instructions"
+touch "$work/first.dmg" "$work/portable build.zip"
 export ASSET_FILES
-ASSET_FILES=$(printf '%s\n' "$work/first.msi" "$work/portable build.zip")
+ASSET_FILES=$(printf '%s\n' "$work/first.dmg" "$work/portable build.zip")
 check draft-upload success 0 ""
 [[ "$(sed -n '3p' "$CALL_LOG")" == "$RELEASE_TAG" ]]
-[[ "$(sed -n '4p' "$CALL_LOG")" == "$work/first.msi" ]]
+[[ "$(sed -n '4p' "$CALL_LOG")" == "$work/first.dmg" ]]
 [[ "$(sed -n '5p' "$CALL_LOG")" == "$work/portable build.zip" ]]
 grep -Fxq -- '--draft' "$CALL_LOG"
 grep -Fxq -- '--verify-tag' "$CALL_LOG"
 [[ "$(cat "$work/release-notes.md")" == "$RELEASE_NOTES" ]]
 check draft-upload upload-failure 1 "Fixture upload failure"
-ASSET_FILES="$work/missing.msi" check draft-upload success 1 "Missing release asset"
+ASSET_FILES="$work/missing.dmg" check draft-upload success 1 "Missing release asset"
 [[ ! -s "$CALL_LOG" ]]
 echo "All draft release upload regression checks passed"
-python3 -B -m unittest discover -s windows/packaging -p 'test_*.py'
 
 ruby - <<'RUBY'
 require 'yaml'
@@ -121,66 +120,41 @@ def load_workflow(name)
 end
 
 release = load_workflow('release')
-build = load_workflow('windows-build')
-validation = load_workflow('windows-foundation')
 regressions = load_workflow('regressions')
 jobs = release.fetch('jobs')
 publisher = jobs.fetch('publish')
+check(jobs.keys.sort == ['macos', 'publish'], 'Release must build macOS only')
+check(Dir.glob('.github/workflows/*.yml').map { |path| File.basename(path) }.sort == ['regressions.yml', 'release.yml'], 'Unexpected workflows')
 check(release.fetch('permissions') == {'contents' => 'read'}, 'Build permissions must be read-only')
 check(publisher.fetch('permissions') == {'contents' => 'write'}, 'Only publisher needs write permission')
 check(jobs.select { |_, job| job.dig('permissions', 'contents') == 'write' }.keys == ['publish'], 'Competing writer')
-check(publisher.fetch('needs').sort == ['macos', 'windows'], 'Publish must wait for both platforms')
+check(publisher.fetch('needs') == ['macos'], 'Publish must wait for the macOS build')
 check(publisher.fetch('if') == "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')", 'Manual runs must never publish')
-check(jobs.fetch('macos').fetch('if') == "github.event_name == 'push' || inputs.platform != 'windows'", 'Windows-only manual builds invoke macOS')
-check(jobs.fetch('windows').fetch('if') == "github.event_name == 'push' || inputs.platform != 'macos'", 'macOS-only manual builds invoke Windows')
-check(jobs.fetch('windows').fetch('uses') == './.github/workflows/windows-build.yml', 'Release must reuse validated Windows builds')
-check(jobs.fetch('windows').fetch('with').fetch('sign') == false, 'Public Windows builds must be unsigned')
-check(!jobs.fetch('windows').key?('secrets'), 'Public Windows builds must not consume signing secrets')
+check(!jobs.fetch('macos').key?('if'), 'Every run must build macOS')
 check(release.fetch('concurrency').fetch('cancel-in-progress') == false, 'Do not cancel an active release')
-check(release.fetch('on', release[true]).dig('push', 'tags') == ['v*'], 'New version tags must trigger shared releases')
-check(release.fetch('on', release[true]).dig('workflow_dispatch', 'inputs', 'platform', 'options').sort == ['all', 'macos', 'windows'], 'Missing manual platform choices')
+check(release.fetch('on', release[true]).dig('push', 'tags') == ['v*'], 'New version tags must trigger releases')
+check(release.fetch('on', release[true]).key?('workflow_dispatch'), 'Missing manual dry run')
 
 steps = publisher.fetch('steps')
 downloads = steps.select { |step| step['uses'] == 'actions/download-artifact@v4' }
-check(downloads.map { |step| step.fetch('with').fetch('name') }.sort == [
-  'PickleballScreensaver-macos', 'Windows-release-themes', 'Windows-release-win-arm64', 'Windows-release-win-x64'
-], 'Publisher must download exact package artifacts, not diagnostics')
+check(downloads.map { |step| step.fetch('with').fetch('name') } == ['PickleballScreensaver-macos'], 'Publisher must download exactly the macOS packages')
+inventory = steps.find { |step| step['id'] == 'assets' }
+check(inventory && inventory.fetch('run').include?('cmp -s'), 'Versionless assets must be checked against versioned ones')
 upload = steps.find { |step| step.fetch('run', '').include?('gh release create') }
 check(upload.fetch('run').include?('--draft --verify-tag'), 'Upload must stay private and never create a tag')
 check(!upload.fetch('run').include?('--clobber'), 'Do not overwrite release assets')
 check(upload.fetch('run').include?('"${assets[@]}"'), 'Upload must pass the exact audited file list')
 check(upload.fetch('env').fetch('ASSET_FILES') == '${{ steps.assets.outputs.files }}', 'Upload must use audited inventory')
 check(steps.first.fetch('uses') == 'actions/checkout@v4', 'Publisher must use the tagged source')
-check(steps[1].fetch('run').include?('check-new'), 'Refuse existing releases before uploads')
+check(steps[1].fetch('run').include?('already exists'), 'Refuse existing releases before uploads')
+check(steps.index(inventory) < steps.index(upload), 'Validate inventory before uploading')
 check(steps.last.fetch('run') == 'gh release edit "$RELEASE_TAG" --draft=false --latest', 'Public promotion must be last')
-publishers = [release, build, validation].flat_map do |workflow|
+publishers = [release, regressions].flat_map do |workflow|
   workflow.fetch('jobs').values.flat_map { |job| job.fetch('steps', []) }.select { |step| step.fetch('run', '').include?('gh release create') }
 end
 check(publishers.length == 1, 'Only Release may own publication')
-
-check(build.fetch('permissions') == {'contents' => 'read'}, 'Reusable Windows build may not publish')
-check(validation.fetch('permissions') == {'contents' => 'read'}, 'Validation may not publish')
-check(validation.fetch('jobs').fetch('windows').fetch('uses') == './.github/workflows/windows-build.yml', 'Validation must use the same build as releases')
-native = build.fetch('jobs').fetch('native-windows')
-matrix = native.dig('strategy', 'matrix', 'include')
-check(matrix.map { |item| [item['runner'], item['rid'], item['architecture']] }.sort == [
-  ['windows-11-arm', 'win-arm64', 'Arm64'], ['windows-2025', 'win-x64', 'X64']
-], 'Both native architectures must be checked')
-native_steps = native.fetch('steps')
-check(native_steps.any? { |step| step.fetch('run', '').include?('test-native-packages.ps1') }, 'Missing MSI lifecycle gates')
-check(native_steps.any? { |step| step.fetch('run', '').include?('test-render.ps1') }, 'Missing rendering gates')
-check(native_steps.any? { |step| step.fetch('run', '').include?('tests/Pickleball.Windows.Tests') }, 'Missing native apphost gates')
-check(native_steps.any? { |step| step.fetch('run', '').include?('release.py version') }, 'Package versions must be derived')
-check(!File.read('.github/workflows/windows-build.yml').include?('1.6.0'), 'Hard-coded release version')
-package_upload = native_steps.find { |step| step.dig('with', 'name') == '${{ inputs.artifact-prefix }}-${{ matrix.rid }}' }
-check(!package_upload.fetch('with').fetch('path').match?(/native-tests|\.png|\.log/), 'Test data leaks into release packages')
-check(!package_upload.key?('if'), 'Packages must upload only after successful gates')
-diagnostics = native_steps.find { |step| step.dig('with', 'name') == '${{ inputs.artifact-prefix }}-${{ matrix.rid }}-diagnostics' }
-check(diagnostics.fetch('if') == 'always()', 'Keep failed-build diagnostics')
-check(build.fetch('jobs').fetch('portable-core').fetch('steps').any? { |step| step.fetch('run', '').include?('restricted to main') }, 'Candidate signing lost main-only guard')
-check(build.fetch('jobs').fetch('portable-core').fetch('steps').any? { |step| step.fetch('run', '').include?('tools/parity/compare.py') }, 'Missing Swift parity gate')
 ['push', 'pull_request'].each do |event|
   check(regressions.fetch('on', regressions[true]).fetch(event).fetch('paths').include?('.github/workflows/release.yml'), 'Release changes must trigger regression checks')
 end
-puts 'All shared-release workflow checks passed'
+puts 'All release workflow checks passed'
 RUBY

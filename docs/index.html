@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pickleball Screensaver: eleven artistic looks for Mac and Windows</title>
+<title>Pickleball Screensaver: eleven artistic looks for Mac</title>
 <meta
   name="description"
-  content="A pickleball screensaver that plays a real rally in eleven artistic looks, for macOS and Windows 11 (x64 and ARM64). Free and open source, with weather, nearby tournaments and a daily drill."
+  content="A pickleball screensaver that plays a real rally in eleven artistic looks, for macOS. Free and open source, with weather, nearby tournaments and a daily drill."
 >
 <meta name="theme-color" content="#07131a">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Pickleball Screensaver: eleven artistic looks for Mac and Windows">
+<meta property="og:title" content="Pickleball Screensaver: eleven artistic looks for Mac">
 <meta
   property="og:description"
-  content="Real rallies, eleven artistic looks, and court-side widgets for Mac and Windows 11. Free and open source."
+  content="Real rallies, eleven artistic looks, and court-side widgets for Mac. Free and open source."
 >
 <meta property="og:url" content="https://pickleball-screensaver.pages.jdtechprojects.net/">
 <meta property="og:image" content="https://pickleball-screensaver.pages.jdtechprojects.net/og.jpg">
@@ -111,8 +111,6 @@
   .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
   .badge { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; padding: 5px 12px; border-radius: 999px; background: var(--bg-raised); border: 1px solid var(--border); }
   .badge .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lime); }
-  .alt-platform { margin-top: 12px; font-size: 15px; color: var(--text-dim); }
-  .alt-platform a { color: var(--cyan); font-weight: 600; text-underline-offset: 3px; }
   .monitor { margin: 0; }
   .monitor-screen {
     border-radius: 14px; overflow: hidden; border: 10px solid #0b1418; outline: 1px solid var(--border);
@@ -169,22 +167,12 @@
   .feature-col dd { color: var(--text-dim); font-size: 15.5px; }
   @media (max-width: 900px) { .feature-cols { grid-template-columns: 1fr; } }
 
-  /* Steps, cards */
+  /* Steps */
   .step-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 26px; }
   .step { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; }
   .step strong { display: block; font-family: var(--display); font-size: 18px; letter-spacing: .12em; text-transform: uppercase; color: var(--lime); margin-bottom: 8px; }
   .step p { color: var(--text-dim); font-size: 15.5px; }
   @media (max-width: 760px) { .step-grid { grid-template-columns: 1fr; } }
-
-  .download-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-top: 22px; }
-  .card { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; }
-  .card > p { color: var(--text-dim); margin-bottom: 18px; }
-  @media (max-width: 760px) { .download-grid { grid-template-columns: 1fr; } }
-  .windows-notice { margin-top: 16px; border: 1px solid #5a4a20; background: rgba(255, 196, 70, .07); border-radius: 14px; padding: 16px 18px; color: var(--text-dim); font-size: 15px; }
-  .windows-notice strong { color: #ffd27a; }
-  .windows-notice a { color: var(--cyan); }
-  .windows-extras, .windows-install { margin-top: 32px; }
-  .windows-extras > p { color: var(--text-dim); margin-bottom: 16px; }
 
   /* Final CTA */
   .cta { text-align: center; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 24px; padding: 56px 24px; }
@@ -205,7 +193,6 @@
     <div class="nav-links">
       <a class="hide-s" href="#screens-title">Appearances</a>
       <a class="hide-s" href="#features-title">Features</a>
-      <a class="hide-s" href="#windows-downloads">Windows</a>
       <a class="hide-s" href="https://github.com/denmanjohn-maker/pickleball-screensaver/issues">Support</a>
       <a class="nav-cta" href="#get-it">Download</a>
     </div>
@@ -214,7 +201,7 @@
   <main id="main">
   <header class="hero">
     <div class="hero-copy">
-      <p class="eyebrow">Screensaver for Mac &amp; Windows 11</p>
+      <p class="eyebrow">Screensaver for Mac</p>
       <h1>A real rally. A little work of art.</h1>
       <p class="tagline">
         Eleven ways to watch pickleball while your computer rests, from a classic
@@ -231,14 +218,12 @@
           Download .zip
         </a>
       </div>
-      <p class="alt-platform">On Windows 11? <a href="#windows-downloads">Get the x64 or ARM64 installer</a></p>
       <p class="hero-note">
         <span id="version"></span>Prefer the raw <code>.saver</code>? Grab the zip.
       </p>
       <div class="badges">
         <span class="badge"><span class="dot"></span>Free &amp; open source</span>
         <span class="badge"><span class="dot"></span>macOS 14+ · signed &amp; notarized</span>
-        <span class="badge"><span class="dot"></span>Windows 11 x64 &amp; ARM64</span>
       </div>
     </div>
 
@@ -256,9 +241,8 @@
     <div class="section-kicker">Eleven appearances</div>
     <h2 id="screens-title">Find your court-side mood</h2>
     <p class="section-intro">
-      Choose one appearance in macOS System Settings → Screen Saver → Options…
-      or in Pickleball settings on Windows. These previews are actual macOS
-      renders, not mockups.
+      Choose one appearance in System Settings → Screen Saver → Options….
+      These previews are actual renders, not mockups.
     </p>
     <div class="shot-shell">
       <div class="appearance-picker" role="group" aria-label="Preview an appearance" hidden>
@@ -371,7 +355,7 @@
         <dl>
           <div><dt>Eleven artistic appearances</dt><dd>Classic, Black Light, Living Court, Ink-and-paper, Rally Painting, Sun-Faded Rec League, Saturday Broadcast, and four holiday looks: Love Match, Haunted Court, Candy Cane Classic and Star-Spangled Smash. Holiday Auto picks the month's holiday for you. Every appearance plays the same game.</dd></div>
           <div><dt>Artwork driven by play</dt><dd>Live bounces make ripples. Paddle contacts make halos. Team-colored shot paths build a painting that gently dissolves at game end.</dd></div>
-          <div><dt>Motion at your pace</dt><dd>A slow 12-second turn each minute, the original 6-second spin, or no spin. macOS Reduce motion and Windows Animation effects are respected.</dd></div>
+          <div><dt>Motion at your pace</dt><dd>A slow 12-second turn each minute, the original 6-second spin, or no spin. macOS Reduce motion is respected.</dd></div>
         </dl>
       </div>
       <div class="feature-col">
@@ -407,92 +391,16 @@
     </div>
   </section>
 
-  <section id="windows-downloads" aria-label="Windows 11">
-    <p class="eyebrow">Windows 11</p>
-    <h2>Pick your Windows download</h2>
-    <p class="section-intro">
-      The same eleven appearances, Holiday Auto and real rallies, built natively
-      for Windows 11.
-      Choose the architecture shown in <strong>Settings → System → About → System type</strong>:
-      x64 for Intel/AMD PCs, ARM64 for ARM PCs. Each package includes .NET — no
-      separate runtime install is needed.
-    </p>
-    <p id="windows-release-status" class="hero-note" role="status">
-      Windows packages are published with new shared version releases. These
-      links open GitHub Releases until matching downloads are confirmed.
-    </p>
-    <div class="download-grid">
-      <article class="card">
-        <h3>Windows x64</h3>
-        <p>For Windows 11 on Intel and AMD processors.</p>
-        <div class="cta-row">
-          <a class="btn btn-primary" data-release-asset="PickleballScreensaver-win-x64.msi" href="https://github.com/denmanjohn-maker/pickleball-screensaver/releases">Download x64 MSI</a>
-          <a class="btn btn-secondary" data-release-asset="PickleballScreensaver-win-x64.zip" href="https://github.com/denmanjohn-maker/pickleball-screensaver/releases">Portable x64 ZIP</a>
-        </div>
-      </article>
-      <article class="card">
-        <h3>Windows ARM64</h3>
-        <p>For Windows 11 on ARM processors, including Snapdragon PCs. Use this native build, not x64 emulation.</p>
-        <div class="cta-row">
-          <a class="btn btn-primary" data-release-asset="PickleballScreensaver-win-arm64.msi" href="https://github.com/denmanjohn-maker/pickleball-screensaver/releases">Download ARM64 MSI</a>
-          <a class="btn btn-secondary" data-release-asset="PickleballScreensaver-win-arm64.zip" href="https://github.com/denmanjohn-maker/pickleball-screensaver/releases">Portable ARM64 ZIP</a>
-        </div>
-      </article>
-    </div>
-    <div class="windows-notice">
-      <strong>Windows downloads are unsigned.</strong> Windows may show an
-      unknown-publisher or SmartScreen warning. These builds do not certify
-      signing/reputation or final Windows 11 desktop, standard-user and
-      performance acceptance. Read the
-      <a href="https://github.com/denmanjohn-maker/pickleball-screensaver/blob/main/windows/README.md#evidence-and-outstanding-acceptance">Windows acceptance details</a>
-      before deciding to install. macOS signing and notarization are separate.
-    </div>
-    <div class="windows-extras">
-      <h3>Optional desktop themes</h3>
-      <p>Classic and Black Light wallpaper/color packs are separate from the animated screensaver. Import them only if you want to change your desktop.</p>
-      <div class="cta-row">
-        <a class="btn btn-secondary" data-release-asset="Pickleball-Classic.deskthemepack" href="https://github.com/denmanjohn-maker/pickleball-screensaver/releases">Classic theme pack</a>
-        <a class="btn btn-secondary" data-release-asset="Pickleball-BlackLight.deskthemepack" href="https://github.com/denmanjohn-maker/pickleball-screensaver/releases">Black Light theme pack</a>
-        <a class="btn btn-secondary" href="https://github.com/denmanjohn-maker/pickleball-screensaver/releases">All packages &amp; SHA-256 checksums</a>
-      </div>
-    </div>
-    <div class="windows-install">
-      <h3>Install on Windows</h3>
-      <div class="step-grid">
-        <div class="step">
-          <strong>Step 01</strong>
-          <h3>Install or unpack</h3>
-          <p>Run the matching MSI for a current-user install, or extract the portable ZIP and keep all its files together. Nothing goes into System32.</p>
-        </div>
-        <div class="step">
-          <strong>Step 02</strong>
-          <h3>Select it explicitly</h3>
-          <p>For MSI installs, use the Start menu’s Pickleball Select (opt in) shortcut. Portable users can use Maintain.ps1 -Action Select. Both ask before changing your selected saver.</p>
-        </div>
-        <div class="step">
-          <strong>Step 03</strong>
-          <h3>Set up your court</h3>
-          <p>Open Pickleball settings from the Start menu, or double-click PickleballScreensaver.scr in the portable folder. Choose appearance, game format, motion and widgets.</p>
-        </div>
-      </div>
-      <p class="hero-note">Installation does not automatically activate a screensaver, apply a theme or change idle timeout, password, lock or sleep policy. Windows controls those settings.</p>
-    </div>
-  </section>
-
   <section id="get-it" aria-labelledby="get-it-title">
     <div class="cta">
       <div class="section-kicker">Get it</div>
       <h2 id="get-it-title">Download the latest build</h2>
       <p>
-        Signed and notarized downloads for macOS 14+, plus unsigned native
-        packages for Windows 11 x64 and ARM64. Free, open source, no accounts.
+        Signed and notarized downloads for macOS 14+. Free, open source, no accounts.
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/denmanjohn-maker/pickleball-screensaver/releases/latest/download/PickleballScreensaver.dmg">
           Download macOS DMG
-        </a>
-        <a class="btn btn-secondary" href="#windows-downloads">
-          Windows downloads
         </a>
         <a class="btn btn-secondary" href="https://github.com/denmanjohn-maker/pickleball-screensaver">
           View on GitHub
@@ -511,7 +419,7 @@
         ·
         <a href="https://github.com/denmanjohn-maker/pickleball-screensaver/releases">All releases</a>
       </p>
-      <p>macOS 14+ on Apple Silicon or Intel. Windows 11 on native x64 or ARM64.</p>
+      <p>macOS 14+ on Apple Silicon or Intel.</p>
     </div>
     <p class="more">More apps from the same developer:
       <a href="https://pickleball-training-genie-ios.pages.jdtechprojects.net/">Pickleball Genie</a> ·
@@ -550,25 +458,8 @@
         document.getElementById("version").textContent =
           "Version " + release.tag_name.replace(/^v/, "") + " · ";
       }
-      const available = new Set((release.assets || []).map(function (asset) { return asset.name; }));
-      const links = Array.from(document.querySelectorAll("[data-release-asset]"));
-      let found = 0;
-      links.forEach(function (link) {
-        const name = link.dataset.releaseAsset;
-        if (available.has(name)) {
-          link.href = "https://github.com/denmanjohn-maker/pickleball-screensaver/releases/latest/download/" + encodeURIComponent(name);
-          found++;
-        }
-      });
-      document.getElementById("windows-release-status").textContent =
-        found === links.length ? "Windows downloads are available in the latest release. Each package has a matching SHA-256 checksum on GitHub Releases." :
-        found === 0 ? "The latest release does not yet include Windows packages. Links open GitHub Releases; Windows downloads will appear with the next shared release." :
-        "Some Windows packages are not in the latest release. Unavailable download links open GitHub Releases.";
     })
-    .catch(function () {
-      document.getElementById("windows-release-status").textContent =
-        "Could not check Windows download availability. Links open GitHub Releases so you can check published packages and SHA-256 checksums.";
-    });
+    .catch(function () { /* The version label is optional; download links never depend on it. */ });
 </script>
 </body>
 </html>

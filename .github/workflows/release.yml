@@ -1,6 +1,6 @@
-# Builds macOS and native Windows packages together when a v* tag is pushed.
-# macOS is signed/notarized; Windows is explicitly unsigned.
-# Manual runs upload artifacts only, even when a tag is selected.
+# Builds the signed, notarized macOS packages when a v* tag is pushed and
+# publishes them as a GitHub Release. Manual runs upload artifacts only, even
+# when a tag is selected.
 #
 # Required repository secrets (Settings → Secrets and variables → Actions);
 # see DISTRIBUTING.md § "Cutting a release" for how to create each one:
@@ -17,13 +17,7 @@ name: Release
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
-    inputs:
-      platform:
-        description: 'Build-only dry run (never publishes a release)'
-        type: choice
-        options: [all, windows, macos]
-        default: all
+  workflow_dispatch: {}   # build-only dry run; never publishes a release
 
 permissions:
   contents: read
@@ -34,7 +28,6 @@ concurrency:
 
 jobs:
   macos:
-    if: github.event_name == 'push' || inputs.platform != 'windows'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -172,16 +165,9 @@ jobs:
             PickleballScreensaver.dmg
           if-no-files-found: error
 
-  windows:
-    if: github.event_name == 'push' || inputs.platform != 'macos'
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      artifact-prefix: Windows-release
-      sign: false
-
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: [macos, windows]
+    needs: [macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -193,32 +179,40 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh api "repos/$GH_REPO/releases?per_page=100" --paginate --slurp > "$RUNNER_TEMP/releases.json"
-          python3 windows/packaging/release.py check-new --tag "$RELEASE_TAG" --releases "$RUNNER_TEMP/releases.json"
+          gh api "repos/$GH_REPO/releases?per_page=100" --paginate --jq '.[].tag_name' > "$RUNNER_TEMP/release-tags.txt"
+          if grep -Fxq -- "$RELEASE_TAG" "$RUNNER_TEMP/release-tags.txt"; then
+            echo "::error::Release $RELEASE_TAG already exists; refusing to overwrite public assets or an existing draft. For a failed upload, remove its draft explicitly before retrying."
+            exit 1
+          fi
+          echo "Release $RELEASE_TAG does not exist; new publication allowed"
       - uses: actions/download-artifact@v4
         with:
           name: PickleballScreensaver-macos
-          path: windows/artifacts/downloads/macos
-      - uses: actions/download-artifact@v4
-        with:
-          name: Windows-release-themes
-          path: windows/artifacts/downloads/themes
-      - uses: actions/download-artifact@v4
-        with:
-          name: Windows-release-win-x64
-          path: windows/artifacts/downloads/win-x64
-      - uses: actions/download-artifact@v4
-        with:
-          name: Windows-release-win-arm64
-          path: windows/artifacts/downloads/win-arm64
-      - name: Validate release inventory and make Windows download aliases
+          path: artifacts/macos
+      - name: Validate release inventory
         id: assets
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          python3 windows/packaging/release.py stage --tag "$RELEASE_TAG" \
-            --input windows/artifacts/downloads --output windows/artifacts/release \
-            --github-output "$GITHUB_OUTPUT"
+          version="${RELEASE_TAG#v}"
+          expected=$(printf '%s\n' "PickleballScreensaver-$version.dmg" "PickleballScreensaver-$version.zip" \
+            PickleballScreensaver.dmg PickleballScreensaver.zip | sort)
+          actual=$(cd artifacts/macos && find . -type f | sed 's|^\./||' | sort)
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Release inventory mismatch. Expected:"$'\n'"$expected"$'\n'"Found:"$'\n'"$actual"
+            exit 1
+          fi
+          for suffix in dmg zip; do
+            if ! cmp -s "artifacts/macos/PickleballScreensaver-$version.$suffix" "artifacts/macos/PickleballScreensaver.$suffix"; then
+              echo "::error::Versionless .$suffix differs from its versioned asset"
+              exit 1
+            fi
+          done
+          {
+            echo 'files<<RELEASE_FILES'
+            printf 'artifacts/macos/%s\n' $expected
+            echo 'RELEASE_FILES'
+          } >> "$GITHUB_OUTPUT"
       - name: Upload complete release as a draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -229,26 +223,10 @@ jobs:
             ### macOS 14+
             Download `PickleballScreensaver.dmg`, open it, and double-click the
             installer package inside. Then pick the screensaver in
-            **System Settings → Screen Saver**. macOS builds are signed and notarized.
-
-            ### Windows 11 — unsigned
-            Choose **win-x64** for Intel/AMD PCs or **win-arm64** for ARM PCs
-            (Settings → System → About → System type). Download the matching
-            `PickleballScreensaver-win-x64.msi` or `PickleballScreensaver-win-arm64.msi`
-            for a current-user install, or the matching portable ZIP.
-            .NET is included; keep all portable files together.
-            Use **Pickleball Select (opt in)** in the Start menu to select the saver,
-            and **Pickleball settings** to configure it. Installation does not
-            automatically activate a saver, apply a theme or change security policy.
-            Classic and Black Light `.deskthemepack` downloads are optional wallpapers.
-
-            **Windows packages are unsigned.** Windows may display unknown-publisher
-            or SmartScreen warnings. Signing/reputation and final Windows 11 desktop,
-            standard-user and performance acceptance are not certified by these builds.
-            Each Windows package has a matching SHA-256 file.
+            **System Settings → Screen Saver**. Builds are signed and notarized,
+            so macOS opens them without warnings.
 
             Downloads and instructions: [download page](https://pickleball-screensaver.pages.jdtechprojects.net/).
-            Acceptance details: [Windows guide](https://github.com/denmanjohn-maker/pickleball-screensaver/blob/main/windows/README.md#evidence-and-outstanding-acceptance).
         run: |
           printf '%s\n' "$RELEASE_NOTES" > "$RUNNER_TEMP/release-notes.md"
           assets=()

@@ -5,12 +5,7 @@ let args = CommandLine.arguments
 let noScript = args.contains("--no-script")
 let releaseScenario = args.first(where: { $0.hasPrefix("--release=") }).map {
     String($0.dropFirst("--release=".count))
-} ?? "windows"
-let windowsAssetNames = [
-    "PickleballScreensaver-win-x64.msi", "PickleballScreensaver-win-x64.zip",
-    "PickleballScreensaver-win-arm64.msi", "PickleballScreensaver-win-arm64.zip",
-    "Pickleball-Classic.deskthemepack", "Pickleball-BlackLight.deskthemepack"
-]
+} ?? "ok"
 let width: CGFloat = args.contains("--mobile") ? 375 : 1440
 let height: CGFloat = args.contains("--mobile") ? 812 : 1000
 let snapshotDirectory: URL? = args.first(where: { $0.hasPrefix("--snapshots=") }).map {
@@ -27,16 +22,12 @@ final class WebsiteCheck: NSObject, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = !noScript
-        let fixtureNames: [String]
-        switch releaseScenario {
-        case "windows": fixtureNames = windowsAssetNames
-        case "partial": fixtureNames = Array(windowsAssetNames.prefix(1))
-        case "macos", "network-failure", "http-error": fixtureNames = []
-        default: fatalError("Unknown release fixture: \(releaseScenario)")
+        guard ["ok", "network-failure", "http-error"].contains(releaseScenario) else {
+            fatalError("Unknown release fixture: \(releaseScenario)")
         }
         let fixture: [String: Any] = [
             "tag_name": "v2.3",
-            "assets": (["PickleballScreensaver.dmg", "PickleballScreensaver.zip"] + fixtureNames).map { ["name": $0] }
+            "assets": ["PickleballScreensaver.dmg", "PickleballScreensaver.zip"].map { ["name": $0] }
         ]
         let fixtureJSON = String(data: try! JSONSerialization.data(withJSONObject: fixture), encoding: .utf8)!
         let response = releaseScenario == "network-failure" ?
@@ -79,36 +70,12 @@ final class WebsiteCheck: NSObject, WKNavigationDelegate {
                     assert(buttons.every((b, i) => b.textContent === names[i]), "Incorrect appearance labels");
                     assert(new Set(panels.map(p => p.id)).size === 11, "Duplicate panel IDs");
                     assert(document.documentElement.scrollWidth <= window.innerWidth, "Horizontal overflow");
-                    const releasesURL = "https://github.com/denmanjohn-maker/pickleball-screensaver/releases";
-                    const windows = document.getElementById("windows-downloads");
-                    const windowsDownloads = [...windows.querySelectorAll("[data-release-asset]")];
-                    assert(windowsDownloads.length === 6, "Missing Windows package/theme links");
-                    assert(windowsDownloads.every((link, i) => link.dataset.releaseAsset === windowsAssetNames[i]), "Incorrect Windows download filenames");
-                    assert(windows.textContent.includes("ARM64") && windows.textContent.includes("x64"), "Missing Windows architectures");
-                    assert(windows.textContent.includes("System type") && windows.textContent.includes(".NET"), "Missing Windows requirements");
-                    assert(windows.querySelector(".windows-notice").textContent.includes("unsigned"), "Missing unsigned Windows notice");
-                    assert(windows.querySelector(".windows-notice").textContent.includes("SmartScreen"), "Missing Windows warning");
-                    assert(windows.querySelector(".windows-notice").textContent.includes("standard-user"), "Missing desktop acceptance limitation");
-                    assert(windows.querySelector(".windows-install").textContent.includes("current-user"), "Missing MSI installation instructions");
-                    assert(windows.querySelector(".windows-install").textContent.includes("keep all its files together"), "Missing portable instructions");
-                    assert(windows.querySelector(".windows-install").textContent.includes("does not automatically activate"), "Missing opt-in/policy notice");
-                    assert(document.title.includes("Windows"), "Missing Windows page metadata");
-                    const availableCount = noScript || ["macos", "network-failure", "http-error"].includes(releaseScenario) ? 0 :
-                        releaseScenario === "partial" ? 1 : windowsAssetNames.length;
-                    for (const [index, link] of windowsDownloads.entries()) {
-                        const expected = index < availableCount ? releasesURL + "/latest/download/" + link.dataset.releaseAsset : releasesURL;
-                        assert(link.href === expected, "Incorrect direct download or fallback for " + link.dataset.releaseAsset);
-                        const rect = link.getBoundingClientRect();
-                        assert(rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <= innerWidth, "Windows download hidden or clipped");
-                    }
-                    const status = document.getElementById("windows-release-status");
-                    assert(status.getAttribute("role") === "status", "Missing accessible download status");
+                    const pageText = document.documentElement.outerHTML.toLowerCase();
+                    assert(!pageText.includes("windows") && !pageText.includes(".msi"), "Page still mentions Windows");
                     assert(window.__fixtureReleaseCalls === (noScript ? 0 : 1), "Unexpected live or duplicate release request");
-                    const expectedStatus = noScript ? "open GitHub Releases" :
-                        releaseScenario === "windows" ? "available in the latest release" :
-                        releaseScenario === "macos" ? "does not yet include Windows" :
-                        releaseScenario === "partial" ? "Some Windows packages" : "Could not check";
-                    assert(status.textContent.includes(expectedStatus), "Incorrect Windows availability notice");
+                    const version = document.getElementById("version").textContent;
+                    const expectedVersion = !noScript && releaseScenario === "ok" ? "Version 2.3 · " : "";
+                    assert(version === expectedVersion, "Incorrect version label: " + JSON.stringify(version));
                     const macDownloads = [...document.querySelectorAll(".hero .cta-row a")];
                     assert(macDownloads.length === 2, "macOS download options changed");
                     assert(macDownloads[0].href === "https://github.com/denmanjohn-maker/pickleball-screensaver/releases/latest/download/PickleballScreensaver.dmg", "macOS DMG link changed");
@@ -151,8 +118,8 @@ final class WebsiteCheck: NSObject, WKNavigationDelegate {
                     assert(document.getAnimations().length === 0, "Unexpected automatic gallery animation");
                     const sources = [...document.querySelectorAll("img")].map(img => img.getAttribute("src"));
                     return { width: innerWidth, screenshots: panels.length, noScript, releaseScenario, sources };
-                    """, arguments: ["noScript": noScript, "releaseScenario": releaseScenario,
-                                     "windowsAssetNames": windowsAssetNames], in: nil, contentWorld: .page)
+                    """, arguments: ["noScript": noScript, "releaseScenario": releaseScenario],
+                    in: nil, contentWorld: .page)
                 print("Website checks passed: \(String(describing: result))")
                 if let directory = snapshotDirectory {
                     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
