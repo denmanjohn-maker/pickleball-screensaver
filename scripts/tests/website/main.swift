@@ -69,6 +69,11 @@ final class WebsiteCheck: NSObject, WKNavigationDelegate {
                     assert(buttons.length === 11 && panels.length === 11, "Eleven appearances required");
                     assert(buttons.every((b, i) => b.textContent === names[i]), "Incorrect appearance labels");
                     assert(new Set(panels.map(p => p.id)).size === 11, "Duplicate panel IDs");
+                    const heroStart = {
+                        classicActive: document.querySelectorAll(".monitor-screen img.is-active").length === 1 &&
+                            document.querySelector(".monitor-screen img").classList.contains("is-active"),
+                        caption: document.querySelector(".hero-theme").textContent,
+                    };
                     assert(document.documentElement.scrollWidth <= window.innerWidth, "Horizontal overflow");
                     const pageText = document.documentElement.outerHTML.toLowerCase();
                     assert(!pageText.includes("windows") && !pageText.includes(".msi"), "Page still mentions Windows");
@@ -115,7 +120,40 @@ final class WebsiteCheck: NSObject, WKNavigationDelegate {
                             assert(getComputedStyle(buttons[0]).outlineStyle !== "none", "Keyboard focus is not visible");
                         }
                     }
-                    assert(document.getAnimations().length === 0, "Unexpected automatic gallery animation");
+                    assert(document.querySelector(".shot-shell").getAnimations({subtree: true}).length === 0,
+                           "Unexpected automatic gallery animation");
+                    const heroImages = [...document.querySelectorAll(".monitor-screen img")];
+                    const heroControls = document.querySelector(".slide-controls");
+                    const heroActive = () => heroImages.filter(img => img.classList.contains("is-active"));
+                    assert(heroImages[0].getAttribute("src") === "screenshot-classic.jpg", "Hero must start with Classic");
+                    assert(heroStart.classicActive && heroStart.caption === "Classic", "Hero must show Classic first");
+                    if (noScript) {
+                        assert(heroImages.length === 1, "No-script hero must be a single static screenshot");
+                        assert(heroControls.hidden, "Inactive slideshow controls exposed");
+                    } else {
+                        const dots = [...heroControls.querySelectorAll(".slide-dot")];
+                        const pause = heroControls.querySelector(".slide-pause");
+                        assert(!heroControls.hidden, "Slideshow controls not initialized");
+                        assert(heroImages.length === 11 && dots.length === 11, "Hero slideshow must include every gallery screenshot");
+                        assert(heroImages.every((img, i) => (img.getAttribute("src") || img.dataset.src) ===
+                                                panels[i].querySelector("img").getAttribute("src")), "Hero slide order differs from gallery");
+                        assert(dots[0].getAttribute("aria-current") === "true", "First slideshow dot not current");
+                        dots[3].click();
+                        for (let i = 0; i < 100 && !heroImages[3].classList.contains("is-active"); i++) {
+                            await new Promise(resolve => setTimeout(resolve, 20));
+                        }
+                        await new Promise(resolve => setTimeout(resolve, 200));
+                        assert(heroActive().length === 1 && heroActive()[0] === heroImages[3], "Slideshow dot did not switch slides");
+                        assert(dots[3].getAttribute("aria-current") === "true" &&
+                               dots.filter(d => d.getAttribute("aria-current") === "true").length === 1, "Slideshow dot state wrong");
+                        assert(document.querySelector(".hero-theme").textContent === "Ink-and-paper", "Hero caption not updated");
+                        const wasPaused = pause.getAttribute("aria-pressed");
+                        pause.click();
+                        assert(pause.getAttribute("aria-pressed") !== wasPaused, "Pause button does not toggle");
+                        pause.click();
+                        dots[0].click();
+                        assert(document.documentElement.scrollWidth <= innerWidth, "Slideshow creates horizontal overflow");
+                    }
                     const sources = [...document.querySelectorAll("img")].map(img => img.getAttribute("src"));
                     return { width: innerWidth, screenshots: panels.length, noScript, releaseScenario, sources };
                     """, arguments: ["noScript": noScript, "releaseScenario": releaseScenario],
