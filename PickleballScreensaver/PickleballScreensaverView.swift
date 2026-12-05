@@ -1371,25 +1371,102 @@ class PickleballScreensaverView: ScreenSaverView {
     private func drawCourtClock(ctx: CGContext, rect: NSRect) {
         let now = previewDate ?? Date()
         let unit = overlayUnit(rect)
-        let tSize = unit * 0.060
-        let dSize = unit * 0.023
+        // Monoton (the download page's brand face) is far wider than SF, so the
+        // time is set a little smaller and the date a little larger than before
+        // to keep its thin inline strokes legible.
+        let usesBrand = BrandFont.font(12) != nil
+        let tSize = unit * (usesBrand ? 0.050 : 0.060)
+        let dSize = unit * (usesBrand ? 0.026 : 0.023)
         let margin = unit * 0.05
-        let clockColor = appearancePreset == .sunFadedRecLeague
-            ? NSColor(cgColor: theme.courtLine)! : theme.textPrimary
 
         let timeAS = NSAttributedString(string: timeFmt.string(from: now),
-                                        attributes: textAttrs(tSize, .bold, alpha: 0.95, color: clockColor, monoDigits: true))
+                                        attributes: brandAttrs(tSize, .bold, monoDigits: true))
         let dateAS = NSAttributedString(string: dayFmt.string(from: now),
-                                        attributes: textAttrs(dSize, .semibold, alpha: 0.60, color: clockColor))
+                                        attributes: brandAttrs(dSize, .semibold))
         let timeSz = timeAS.size(), dateSz = dateAS.size()
 
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -tSize * 0.03), blur: tSize * 0.12,
-                      color: CGColor(red: 0, green: 0, blue: 0, alpha: appearancePreset == .inkPaper ? 0 : 0.60))
         let dateY = margin
-        dateAS.draw(at: NSPoint(x: rect.width - margin - dateSz.width, y: dateY))
-        let timeY = dateY + dSize * 1.5
-        timeAS.draw(at: NSPoint(x: rect.width - margin - timeSz.width, y: timeY))
+        let timeY = dateY + dSize * (usesBrand ? 1.7 : 1.5)
+        drawGradientText(ctx, dateAS, at: CGPoint(x: rect.width - margin - dateSz.width, y: dateY),
+                         alpha: 0.80, glowBlur: dSize * 0.24)
+        drawGradientText(ctx, timeAS, at: CGPoint(x: rect.width - margin - timeSz.width, y: timeY),
+                         alpha: 1, glowBlur: tSize * 0.24)
+    }
+
+    /// Monoton with the site's 0.04em tracking; SF Rounded when it isn't available.
+    private func brandAttrs(_ size: CGFloat, _ fallbackWeight: NSFont.Weight,
+                            monoDigits: Bool = false) -> [NSAttributedString.Key: Any] {
+        guard let font = BrandFont.font(size) else {
+            return [.font: roundedFont(size, fallbackWeight, monoDigits: monoDigits),
+                    .foregroundColor: theme.textPrimary]
+        }
+        return [.font: font, .kern: size * 0.04, .foregroundColor: theme.textPrimary]
+    }
+
+    // White-on-black coverage masks for gradient text, keyed by string, font
+    // size and device scale. The clock text changes once a minute.
+    private var gradientMaskCache: [String: CGImage] = [:]
+
+    private func gradientTextMask(_ string: NSAttributedString, size: CGSize, scale: CGFloat) -> CGImage? {
+        let fontSize = (string.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize ?? 0
+        let key = "\(string.string)|\(fontSize)|\(scale)"
+        if let cached = gradientMaskCache[key] { return cached }
+        let w = Int(ceil(size.width * scale)), h = Int(ceil(size.height * scale))
+        guard w > 0, h > 0,
+              let bmp = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceGray(),
+                                  bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        bmp.setFillColor(gray: 0, alpha: 1)
+        bmp.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        bmp.scaleBy(x: scale, y: scale)
+        let white = NSMutableAttributedString(attributedString: string)
+        white.addAttribute(.foregroundColor, value: NSColor.white,
+                           range: NSRange(location: 0, length: white.length))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: bmp, flipped: false)
+        white.draw(at: .zero)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let image = bmp.makeImage() else { return nil }
+        if gradientMaskCache.count > 8 { gradientMaskCache.removeAll() }
+        gradientMaskCache[key] = image
+        return image
+    }
+
+    /// Draws `string` filled with the theme's left-to-right clock gradient and
+    /// haloed by its neon glow (or a soft dark shadow when the theme has none),
+    /// like the download page's brand title.
+    private func drawGradientText(_ ctx: CGContext, _ string: NSAttributedString, at origin: CGPoint,
+                                  alpha: CGFloat, glowBlur: CGFloat) {
+        guard string.length > 0 else { return }
+        let size = string.size()
+        let scale = max(1, abs(ctx.userSpaceToDeviceSpaceTransform.a))
+        let stops = theme.clockGradient
+        // Three stops sit at 0 / 45 / 100 %, as in the site's CSS gradient.
+        let locations: [CGFloat] = stops.count == 3 ? [0, 0.45, 1]
+            : stops.indices.map { CGFloat($0) / CGFloat(max(1, stops.count - 1)) }
+        guard stops.count >= 2, let mask = gradientTextMask(string, size: size, scale: scale),
+              let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                        colors: stops as CFArray, locations: locations) else {
+            string.draw(at: origin)
+            return
+        }
+        let rect = CGRect(x: origin.x, y: origin.y,
+                          width: CGFloat(mask.width) / scale, height: CGFloat(mask.height) / scale)
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+        if let glow = theme.clockGlow {
+            ctx.setShadow(offset: .zero, blur: glowBlur, color: glow)
+        } else if appearancePreset != .inkPaper {
+            ctx.setShadow(offset: CGSize(width: 0, height: -glowBlur * 0.12), blur: glowBlur * 0.5,
+                          color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.60))
+        }
+        // The shadow applies to the composited layer, so the glow follows the
+        // letterforms rather than the gradient's bounding box.
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        ctx.clip(to: rect, mask: mask)
+        ctx.drawLinearGradient(gradient, start: CGPoint(x: rect.minX, y: rect.midY),
+                               end: CGPoint(x: rect.maxX, y: rect.midY), options: [])
+        ctx.endTransparencyLayer()
         ctx.restoreGState()
     }
 
@@ -1709,6 +1786,27 @@ class PickleballScreensaverView: ScreenSaverView {
 
     // MARK: - Scoreboard (stable team identities, independent of camera yaw)
 
+    /// Team names in Monoton, solid in the team's color (it identifies the
+    /// side) with a matching neon glow when the theme glows.
+    private func teamLabelAttrs(_ size: CGFloat, _ color: NSColor) -> [NSAttributedString.Key: Any] {
+        guard let font = BrandFont.font(size * 0.55) else {
+            return textAttrs(size * 0.50, .semibold, alpha: 0.90, color: color)
+        }
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .kern: size * 0.55 * 0.04,
+            .foregroundColor: color.withAlphaComponent(0.95),
+        ]
+        if theme.clockGlow != nil {
+            let glow = NSShadow()
+            glow.shadowOffset = .zero
+            glow.shadowBlurRadius = size * 0.18
+            glow.shadowColor = color.withAlphaComponent(0.55)
+            attrs[.shadow] = glow
+        }
+        return attrs
+    }
+
     private func drawScoreboard(ctx: CGContext, rect: NSRect) {
         let size = overlayUnit(rect) * 0.038
         let y = rect.height * 0.18
@@ -1716,14 +1814,12 @@ class PickleballScreensaverView: ScreenSaverView {
         let scoreAttrs = textAttrs(size, .semibold, alpha: 0.90, monoDigits: true)
 
         let score = NSMutableAttributedString()
-        score.append(NSAttributedString(string: "TEAM A  ",
-            attributes: textAttrs(size * 0.50, .semibold, alpha: 0.90, color: theme.teamA)))
+        score.append(NSAttributedString(string: "TEAM A  ", attributes: teamLabelAttrs(size, theme.teamA)))
         // Love Match calls a zero what tennis does
         let call: (Int) -> String = { self.appearancePreset == .valentines && $0 == 0 ? "LOVE" : "\($0)" }
         score.append(NSAttributedString(string: "\(call(engine.nearScore))  –  \(call(engine.farScore))",
                                         attributes: scoreAttrs))
-        score.append(NSAttributedString(string: "  TEAM B",
-            attributes: textAttrs(size * 0.50, .semibold, alpha: 0.90, color: theme.teamB)))
+        score.append(NSAttributedString(string: "  TEAM B", attributes: teamLabelAttrs(size, theme.teamB)))
         let sz = score.size()
         let x0 = sceneRect.midX - sz.width / 2
 
