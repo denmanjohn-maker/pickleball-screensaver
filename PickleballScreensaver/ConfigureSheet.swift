@@ -190,7 +190,7 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         appearanceGrid.columnSpacing = 16
         appearanceGrid.rowSpacing = 4
 
-        let stack = NSStackView(views: [
+        let settingsStack = NSStackView(views: [
             gameHeader,
             indent(hstack([NSTextField(labelWithString: "Appearance:"), appearancePopup])),
             indent(rotationCheck),
@@ -214,29 +214,53 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
             indent(tournamentsHintLabel),
             drillCheck,
             indent(hstack([NSTextField(labelWithString: "Drill level:"), drillLevelPopup])),
-            hstack([spacer(), cancelButton, okButton]),
         ])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        settingsStack.orientation = .vertical
+        settingsStack.alignment = .leading
+        settingsStack.spacing = 10
+        settingsStack.translatesAutoresizingMaskIntoConstraints = true
+        let settingsWidth: CGFloat = 420
+        let settingsHeight = settingsStack.fittingSize.height
+        settingsStack.setFrameSize(NSSize(width: settingsWidth, height: settingsHeight))
+
+        let scroll = NSScrollView()
+        scroll.documentView = settingsStack
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        let buttonRow = hstack([spacer(), cancelButton, okButton])
+        let root = NSStackView(views: [scroll, buttonRow])
+        root.orientation = .vertical
+        root.alignment = .leading
+        root.spacing = 12
+        root.translatesAutoresizingMaskIntoConstraints = false
 
         let content = panel.contentView!
-        content.addSubview(stack)
+        content.addSubview(root)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+            root.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            root.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            root.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
             cityField.widthAnchor.constraint(equalToConstant: 220),
             locationLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
             tournamentsHintLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
             profileHintLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
             photosStatusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
         ])
-        // The button row stretches to the sheet's full width
-        stack.views.last!.trailingAnchor.constraint(equalTo: stack.trailingAnchor).isActive = true
-        panel.setContentSize(NSSize(width: 460, height: content.fittingSize.height))
+        buttonRow.trailingAnchor.constraint(equalTo: root.trailingAnchor).isActive = true
+        scroll.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+        let usableHeight = (NSScreen.main?.visibleFrame.height ?? 900) - 80
+        let maximumHeight = min(760, max(520, usableHeight))
+        let desiredHeight = settingsHeight + buttonRow.fittingSize.height + 72
+        panel.setContentSize(NSSize(width: 460, height: min(maximumHeight, desiredHeight)))
+        content.layoutSubtreeIfNeeded()
+        _ = settingsStack.scrollToVisible(
+            NSRect(x: 0, y: max(0, settingsHeight - 1), width: settingsWidth, height: 1)
+        )
         return panel
     }
 
@@ -450,14 +474,24 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
                 albums.append((collection.localIdentifier, collection.localizedTitle ?? "Untitled Album"))
             }
             albums.sort { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending }
+            let savedIndex = albums.firstIndex { $0.0 == pictureSettings.photosAlbumIdentifier }
+            if savedIndex == nil {
+                let title = pictureSettings.photosAlbumIdentifier.isEmpty
+                    ? "Choose an album…"
+                    : "Saved album unavailable - choose another"
+                photosAlbumPopup.menu?.addItem(
+                    withTitle: title, action: nil, keyEquivalent: ""
+                )
+                photosAlbumPopup.item(at: 0)?.representedObject = nil
+            }
             for (identifier, title) in albums {
                 let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 item.representedObject = identifier
                 photosAlbumPopup.menu?.addItem(item)
             }
-            if let index = albums.firstIndex(where: { $0.0 == pictureSettings.photosAlbumIdentifier }) {
-                photosAlbumPopup.selectItem(at: index)
-            } else if !albums.isEmpty {
+            if let savedIndex {
+                photosAlbumPopup.selectItem(at: savedIndex)
+            } else {
                 photosAlbumPopup.selectItem(at: 0)
                 if !pictureSettings.photosAlbumIdentifier.isEmpty {
                     photosStatusLabel.stringValue = "The saved Photos album is unavailable; choose another album."

@@ -97,6 +97,21 @@ final class PictureReveal {
         fullCache.removeAll()
     }
 
+    /// Drops every image associated with the current source. Used when the
+    /// user changes Photos albums/folders so old personal content cannot
+    /// remain queued after the source is gone.
+    func clearPhotoSource() {
+        photo = nil
+        photoID += 1
+        photoCI = nil
+        queued = nil
+        usingFallback = false
+        outgoing = nil
+        revealedCache = nil
+        fullCache.removeAll()
+        reset()
+    }
+
     func update(frame: ArtFrame, dt: CGFloat) {
         guard lastFrame != frame.number else { return }
         lastFrame = frame.number
@@ -284,11 +299,13 @@ final class PictureReveal {
 // MARK: - Random photos from picsum.photos (no API key)
 
 protocol PictureProviding: AnyObject {
+    var sourceUnavailable: Bool { get }
     func takeNext() -> CGImage?
     func updateIfNeeded()
 }
 
 final class PictureProvider: PictureProviding {
+    let sourceUnavailable = false
     static let maxBytes = 8 * 1024 * 1024
     private(set) var ready: CGImage?
     private var nextFetch: TimeInterval = 0
@@ -342,36 +359,49 @@ final class PictureProvider: PictureProviding {
 
 final class PhotosPictureProvider: PictureProviding {
     static let maxPixelSize = 2048
+    private static let retryDelay: TimeInterval = 30
 
     private(set) var ready: CGImage?
     private(set) var statusMessage: String
     private var identifiers: [String]
     private var nextIndex = 0
     private var inFlight = false
+    private var loaded = false
+    private var nextAttemptAt: TimeInterval = 0
     private let imageManager = PHImageManager.default()
     private let decodeQueue = DispatchQueue(label: "com.pickleball.screensaver.photos", qos: .utility)
 
-    init?(albumIdentifier: String) {
-        let result = PHAssetCollection.fetchAssetCollections(
-            withLocalIdentifiers: [albumIdentifier], options: nil
-        )
-        guard let album = result.firstObject else {
-            statusMessage = "The selected Photos album is no longer available."
-            identifiers = []
-            return nil
-        }
+    var sourceUnavailable: Bool { loaded && identifiers.isEmpty }
 
-        let options = PHFetchOptions()
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        let assets = PHAsset.fetchAssets(in: album, options: options)
-        identifiers = (0..<assets.count).compactMap { index in
-            let asset = assets.object(at: index)
-            return asset.mediaType == .image ? asset.localIdentifier : nil
+    init(albumIdentifier: String) {
+        identifiers = []
+        statusMessage = "Loading the selected Photos album…"
+        decodeQueue.async { [weak self] in
+            let result = PHAssetCollection.fetchAssetCollections(
+                withLocalIdentifiers: [albumIdentifier], options: nil
+            )
+            var loaded: [String] = []
+            var message = "The selected Photos album is no longer available."
+            if let album = result.firstObject {
+                let options = PHFetchOptions()
+                options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+                let assets = PHAsset.fetchAssets(in: album, options: options)
+                loaded = (0..<assets.count).compactMap { index in
+                    let asset = assets.object(at: index)
+                    return asset.mediaType == .image ? asset.localIdentifier : nil
+                }
+                loaded.shuffle()
+                message = loaded.isEmpty
+                    ? "The selected Photos album has no still images."
+                    : "\(loaded.count) Photos library image\(loaded.count == 1 ? "" : "s") ready."
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.identifiers = loaded
+                self.loaded = true
+                self.statusMessage = message
+            }
         }
-        identifiers.shuffle()
-        statusMessage = identifiers.isEmpty
-            ? "The selected Photos album has no still images."
-            : "\(identifiers.count) Photos library image\(identifiers.count == 1 ? "" : "s") ready."
     }
 
     func takeNext() -> CGImage? {
@@ -381,6 +411,8 @@ final class PhotosPictureProvider: PictureProviding {
 
     func updateIfNeeded() {
         guard ready == nil, !inFlight, !identifiers.isEmpty else { return }
+        let now = Date().timeIntervalSinceReferenceDate
+        guard now >= nextAttemptAt else { return }
         inFlight = true
         let identifier = identifiers[nextIndex]
         nextIndex = (nextIndex + 1) % identifiers.count
@@ -403,15 +435,13 @@ final class PhotosPictureProvider: PictureProviding {
             guard let self else { return }
             if let info, (info[PHImageCancelledKey] as? NSNumber)?.boolValue == true {
                 DispatchQueue.main.async {
-                    self.inFlight = false
-                    self.statusMessage = "A Photos image request was canceled."
+                    self.scheduleRetry("A Photos image request was canceled.")
                 }
                 return
             }
             guard let data else {
                 DispatchQueue.main.async {
-                    self.inFlight = false
-                    self.statusMessage = "A selected photo could not be read."
+                    self.scheduleRetry("A selected photo could not be read.")
                 }
                 return
             }
@@ -421,13 +451,20 @@ final class PhotosPictureProvider: PictureProviding {
                     self.inFlight = false
                     if let image {
                         self.ready = image
+                        self.nextAttemptAt = 0
                     } else {
-                        self.statusMessage = "A selected photo could not be decoded."
+                        self.scheduleRetry("A selected photo could not be decoded.")
                     }
                 }
 
             }
         }
+    }
+
+    private func scheduleRetry(_ message: String) {
+        inFlight = false
+        nextAttemptAt = Date().timeIntervalSinceReferenceDate + Self.retryDelay
+        statusMessage = message
     }
 
     private static func decode(_ data: Data) -> CGImage? {

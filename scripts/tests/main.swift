@@ -280,7 +280,13 @@ if !CommandLine.arguments.contains("--engine-only") {
         },
         "Court-motion choices missing from Options")
     for popup in popups(in: content) {
-        check(content.bounds.contains(popup.convert(popup.bounds, to: content)), "Options popup clipped")
+        if let document = popup.enclosingScrollView?.documentView {
+            check(document.bounds.contains(popup.convert(popup.bounds, to: document)),
+                  "Options popup clipped in scroll document")
+        } else {
+            check(content.bounds.contains(popup.convert(popup.bounds, to: content)),
+                  "Options popup clipped")
+        }
     }
 }
 

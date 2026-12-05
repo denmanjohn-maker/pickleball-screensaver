@@ -83,6 +83,7 @@ class PickleballScreensaverView: ScreenSaverView {
     private let reveal = PictureReveal()
     private var pictureProvider: PictureProviding?
     private var pictureSettings = PictureSettings.load()
+    private var activePictureSettings: PictureSettings?
     /// Harness override for the bundled stand-in photo (no network in previews).
     var previewPicture: CGImage?
     private var previewWeatherCode: Int?
@@ -275,6 +276,10 @@ class PickleballScreensaverView: ScreenSaverView {
             pictureProvider = nil
             return
         }
+        if activePictureSettings != pictureSettings {
+            reveal.clearPhotoSource()
+            activePictureSettings = pictureSettings
+        }
         switch pictureSettings.pictureSource {
         case .online:
             pictureProvider = PictureProvider()
@@ -285,10 +290,12 @@ class PickleballScreensaverView: ScreenSaverView {
             pictureProvider = authorization == .ready || authorization == .limited
                 ? PhotosPictureProvider(albumIdentifier: pictureSettings.photosAlbumIdentifier)
                 : nil
+            if pictureProvider == nil { reveal.clearPhotoSource() }
         case .folder:
             pictureProvider = pictureSettings.folderBookmark.flatMap {
                 FolderPictureProvider(bookmark: $0)
             }
+            if pictureProvider == nil { reveal.clearPhotoSource() }
         }
     }
 
@@ -438,6 +445,10 @@ class PickleballScreensaverView: ScreenSaverView {
         weatherProvider?.updateIfNeeded()
         tournamentProvider?.updateIfNeeded()
         pictureProvider?.updateIfNeeded()
+        if pictureProvider?.sourceUnavailable == true {
+            reveal.clearPhotoSource()
+            pictureProvider = nil
+        }
 
         tournamentCycleTimer += dt
         if tournamentCycleTimer >= tournamentPageInterval {
@@ -728,10 +739,19 @@ class PickleballScreensaverView: ScreenSaverView {
         let calendar = previewDate == nil ? Calendar.current : Self.previewCalendar
         let date = previewDate ?? Date()
         let snapshot = weatherProvider?.snapshot
+        var localMinute = previewWeatherMinute ?? snapshot?.localMinute
+        if previewWeatherMinute == nil,
+           let timeZoneIdentifier = snapshot?.timeZoneIdentifier,
+           let timeZone = TimeZone(identifier: timeZoneIdentifier) {
+            var locationCalendar = Calendar(identifier: .gregorian)
+            locationCalendar.timeZone = timeZone
+            let components = locationCalendar.dateComponents([.hour, .minute], from: Date())
+            localMinute = (components.hour ?? 12) * 60 + (components.minute ?? 0)
+        }
         return AtmosphereState(
             weatherCode: previewWeatherCode ?? snapshot?.weatherCode,
             isDay: previewWeatherIsDay ?? snapshot?.isDay,
-            localMinute: previewWeatherMinute ?? snapshot?.localMinute,
+            localMinute: localMinute,
             sunriseMinute: snapshot?.sunriseMinute,
             sunsetMinute: snapshot?.sunsetMinute,
             calendar: calendar,
@@ -1782,9 +1802,15 @@ class PickleballScreensaverView: ScreenSaverView {
         }
         self.courtMotion = MotionSettings.load().courtMotion
         let matchSettings = MatchSettings.load()
-        self.engine.setFormat(GameFormat(rawValue: matchSettings.format) ?? .doubles)
+        let format = GameFormat(rawValue: matchSettings.format) ?? .doubles
+        if format != self.engine.format { self.setFormat(format) }
         matchSettings.matchProfile.apply(to: self.engine)
-        self.pictureSettings = PictureSettings.load()
+        let newPictureSettings = PictureSettings.load()
+        if newPictureSettings != self.pictureSettings {
+            self.reveal.clearPhotoSource()
+            self.activePictureSettings = nil
+        }
+        self.pictureSettings = newPictureSettings
         self.rebuildPictureProvider()
     })
 

@@ -116,6 +116,7 @@ struct WeatherSnapshot {
     var sunriseMinute: Int?
     var sunsetMinute: Int?
     var isDay: Bool?
+    var timeZoneIdentifier: String?
     var tomorrowMax: Double?
     var tomorrowMin: Double?
     var tomorrowPrecipProb: Int?
@@ -153,6 +154,7 @@ struct WeatherSnapshot {
         sunriseMinute = Self.minuteOfDay(api.daily.sunrise.first)
         sunsetMinute = Self.minuteOfDay(api.daily.sunset.first)
         isDay = api.current.is_day.map { $0 == 1 }
+        timeZoneIdentifier = api.timezone
         tomorrowMax = api.daily.temperature_2m_max.dropFirst().first
         tomorrowMin = api.daily.temperature_2m_min.dropFirst().first
         tomorrowPrecipProb = api.daily.precipitation_probability_max?.dropFirst().first.flatMap { $0 }
@@ -195,6 +197,7 @@ private struct OpenMeteoResponse: Decodable {
         let sunrise: [String]
         let sunset: [String]
     }
+    let timezone: String?
     let current: Current
     let daily: Daily
 }

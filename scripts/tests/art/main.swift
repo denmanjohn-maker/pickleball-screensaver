@@ -276,6 +276,9 @@ controller.refresh()
 let content = controller.window.contentView!
 func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 let controls = descendants(content)
+check(controls.contains { $0 is NSScrollView }, "Settings body is not scrollable")
+check(controller.window.contentView?.bounds.height ?? .infinity <= 760,
+      "Settings sheet height is not bounded")
 let popup = controls.compactMap { $0 as? NSPopUpButton }
     .first { $0.itemTitles == AppearancePreset.allCases.map(\.title) }
 check(popup != nil, "Appearance menu missing choices")
@@ -344,6 +347,12 @@ rainView.setPreviewWeather(code: 63, isDay: true, localMinute: 720)
 rainView.step(now: 90, dt: 1 / 60)
 check(render(clearView) != render(rainView), "Weather ambience has no visible effect")
 
+let nightState = AtmosphereState(
+    weatherCode: 0, isDay: true, localMinute: 1320, sunriseMinute: 390, sunsetMinute: 1170,
+    calendar: utc, date: day(2026, 3, 1)
+)
+check(nightState.period == .night, "Advancing local time did not update daylight ambience")
+
 let autoView = artView(.holidayAuto)
 check(autoView.selectedPreset == .holidayAuto && autoView.appearancePreset == .halloween,
       "Holiday Auto did not resolve October to Haunted Court")
@@ -388,6 +397,21 @@ if let bookmark = try? photoFolder.bookmarkData(options: .withSecurityScope, rel
 }
 try? FileManager.default.removeItem(at: photoFolder)
 
+let badFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try? FileManager.default.createDirectory(at: badFolder, withIntermediateDirectories: true)
+try? Data("not an image".utf8).write(to: badFolder.appendingPathComponent("broken.png"))
+if let bookmark = try? badFolder.bookmarkData(options: .withSecurityScope, relativeTo: nil),
+   let brokenProvider = FolderPictureProvider(bookmark: bookmark) {
+    var waits = 0
+    while !brokenProvider.sourceUnavailable && waits < 40 {
+        brokenProvider.updateIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        waits += 1
+    }
+    check(brokenProvider.sourceUnavailable, "Unreadable folder image retried instead of being removed")
+}
+try? FileManager.default.removeItem(at: badFolder)
+
 let reveal = PictureReveal()
 reveal.offer(red, isFallback: true)
 let standIn = reveal.photo
@@ -431,6 +455,8 @@ for i in 0...60 {
 check(reveal.coverage > 0.02, "Second game did not erase")
 reveal.reset()
 check(reveal.coverage == 0 && reveal.finale == nil && reveal.photo != nil, "Reset did not clear the cover")
+reveal.clearPhotoSource()
+check(reveal.photo == nil && reveal.wantsPhoto, "Changing picture sources retained personal image state")
 
 func revealRender(_ picture: CGImage) -> Data {
     let view = artView(.pictureReveal)

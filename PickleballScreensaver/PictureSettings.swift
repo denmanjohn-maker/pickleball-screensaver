@@ -16,7 +16,7 @@ enum PictureSource: String, CaseIterable {
     }
 }
 
-struct PictureSettings {
+struct PictureSettings: Equatable {
     var source = PictureSource.online.rawValue
     var photosAlbumIdentifier = ""
     var folderBookmark: Data?

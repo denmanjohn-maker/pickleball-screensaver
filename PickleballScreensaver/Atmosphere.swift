@@ -131,8 +131,11 @@ struct AtmosphereState: Equatable {
         for index in 0..<22 {
             let seed = CGFloat(index * 73 % 101) / 101
             let x = seed * rect.width
-            let y = (CGFloat(index * 37) + time * rect.height * 0.08)
-                .truncatingRemainder(dividingBy: rect.height * 0.55) + rect.height * 0.40
+            let band = rect.height * 0.55
+            let travel = CGFloat(index * 37) - time * rect.height * 0.08
+            let wrapped = (travel.truncatingRemainder(dividingBy: band) + band)
+                .truncatingRemainder(dividingBy: band)
+            let y = wrapped + rect.height * 0.40
             context.move(to: CGPoint(x: x, y: y))
             context.addLine(to: CGPoint(x: x - 7, y: y - rect.height * 0.045))
         }
