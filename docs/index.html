@@ -117,7 +117,48 @@
     box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .8), 0 0 0 1px rgba(255, 255, 255, .04);
     aspect-ratio: 16 / 9; background: #000;
   }
+  .monitor-screen { position: relative; }
   .monitor-screen img { width: 100%; height: 100%; object-fit: cover; }
+  .monitor-screen.is-slideshow img {
+    position: absolute; inset: 0; opacity: 0; transform: scale(1.035);
+    transition: opacity 1s cubic-bezier(.4, 0, .2, 1), transform 3.8s cubic-bezier(.2, .6, .3, 1);
+  }
+  .monitor-screen.is-slideshow img.is-active { opacity: 1; transform: scale(1); z-index: 1; }
+  /* The outgoing slide stays opaque underneath, so the cross-dissolve never dips to black. */
+  .monitor-screen.is-slideshow img.is-leaving { opacity: 1; transform: scale(1); transition: none; }
+  .hero-theme { display: inline-block; color: var(--text); font-weight: 600; transition: opacity .15s ease; }
+  .hero-theme.is-changing { opacity: 0; }
+  .slide-controls { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; }
+  .slide-controls[hidden] { display: none; }
+  .slide-dots { display: flex; flex-wrap: wrap; justify-content: center; }
+  /* 24 px hit box per dot (WCAG 2.2 target size); the visible pill is drawn inside it. */
+  .slide-dot {
+    position: relative; width: 24px; height: 24px; padding: 0; border: 0; background: transparent;
+    cursor: pointer; transition: width .35s ease;
+  }
+  .slide-dot::before, .slide-dot::after { content: ""; position: absolute; inset: 8px; border-radius: 999px; }
+  .slide-dot::before { background: var(--border); transition: background-color .35s ease; }
+  .slide-dot:hover::before { background: var(--text-dim); }
+  .slide-dot::after { display: none; }
+  .slide-dot[aria-current="true"] { width: 44px; }
+  .slide-dot[aria-current="true"]::before { background: rgba(87, 208, 223, .3); }
+  .slide-dot[aria-current="true"]::after {
+    display: block; background: var(--cyan);
+    transform-origin: left; animation: slide-progress var(--slide-ms, 3000ms) linear forwards;
+  }
+  .slideshow-paused .slide-dot[aria-current="true"]::after { animation: none; transform: none; }
+  @keyframes slide-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  .slide-pause {
+    display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+    color: var(--text-dim); background: transparent; border: 1px solid var(--border); border-radius: 999px; cursor: pointer;
+  }
+  .slide-pause:hover { color: var(--text); border-color: var(--cyan); }
+  .slide-pause svg { width: 12px; height: 12px; }
+  .slide-pause svg[hidden] { display: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .monitor-screen.is-slideshow img { transform: none; transition: opacity .01s; }
+    .hero-theme, .slide-dot, .slide-dot::before { transition: none; }
+  }
   .monitor-stand { width: 22%; height: 26px; margin: 0 auto; background: linear-gradient(#0f1c22, #0a1317); clip-path: polygon(12% 0, 88% 0, 100% 100%, 0 100%); }
   .monitor-base { width: 34%; height: 8px; margin: 0 auto; border-radius: 0 0 8px 8px; background: #13232a; }
   .monitor figcaption { text-align: center; color: var(--text-dim); font-size: 14px; margin-top: 12px; }
@@ -229,11 +270,18 @@
 
     <figure class="monitor">
       <div class="monitor-screen">
-        <img src="screenshot-ink-and-paper.jpg" alt="Ink-and-paper appearance: a doubles rally on warm paper with watercolor service boxes, charcoal court lines and a drill-of-the-day card" width="1280" height="720" fetchpriority="high">
+        <img class="is-active" src="screenshot-classic.jpg" alt="Classic appearance: a green and blue court with cyan and coral doubles paddles, a team scoreboard, clock, and daily drill card" width="1280" height="720" fetchpriority="high">
       </div>
       <div class="monitor-stand" aria-hidden="true"></div>
       <div class="monitor-base" aria-hidden="true"></div>
-      <figcaption>Ink-and-paper, one of thirteen appearances. An actual render, not a mockup.</figcaption>
+      <figcaption><span class="hero-theme">Classic</span>, one of thirteen appearances. An actual render, not a mockup.</figcaption>
+      <div class="slide-controls" role="group" aria-label="Appearance slideshow" hidden>
+        <div class="slide-dots"></div>
+        <button class="slide-pause" type="button" aria-pressed="false" aria-label="Pause slideshow">
+          <svg class="icon-pause" aria-hidden="true" viewBox="0 0 12 12"><path d="M3 2v8M9 2v8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+          <svg class="icon-play" aria-hidden="true" viewBox="0 0 12 12" hidden><path d="M3 1.5v9l7.5-4.5z" fill="currentColor"/></svg>
+        </button>
+      </div>
     </figure>
   </header>
 
@@ -449,6 +497,154 @@
   });
   selectAppearance(appearanceButtons[0]);
   document.querySelector(".appearance-picker").hidden = false;
+
+  // Hero slideshow: cycles the gallery's screenshots, starting with Classic.
+  (function () {
+    const INTERVAL = 3000;
+    const FADE = 1000;
+    const screen = document.querySelector(".monitor-screen");
+    const caption = document.querySelector(".hero-theme");
+    const controls = document.querySelector(".slide-controls");
+    const dotsBox = controls.querySelector(".slide-dots");
+    const pauseButton = controls.querySelector(".slide-pause");
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const firstImage = screen.querySelector("img");
+    const slides = [...appearancePanels].map(function (panel, index) {
+      const source = panel.querySelector("img");
+      let img = firstImage;
+      if (index > 0) {
+        img = document.createElement("img");
+        img.width = 1280;
+        img.height = 720;
+        img.decoding = "async";
+        img.alt = source.alt;
+        img.dataset.src = source.getAttribute("src");
+        img.setAttribute("aria-hidden", "true");
+        screen.appendChild(img);
+      }
+      return { img: img, name: panel.querySelector("h3").textContent, failed: false };
+    });
+    if (slides.length < 2) return;
+
+    let current = 0;
+    let timer = null;
+    let leavingTimer = null;
+    let request = 0;
+    let userPaused = reduceMotion.matches;
+    let hoverPaused = false;
+    let focusPaused = false;
+
+    const dots = slides.map(function (slide, index) {
+      const dot = document.createElement("button");
+      dot.type = "button";
+      dot.className = "slide-dot";
+      dot.setAttribute("aria-label", "Show " + slide.name);
+      dot.setAttribute("aria-current", String(index === 0));
+      dot.addEventListener("click", function () { show(index, false); });
+      dotsBox.appendChild(dot);
+      return dot;
+    });
+    dotsBox.style.setProperty("--slide-ms", INTERVAL + "ms");
+
+    function load(index) {
+      const img = slides[index].img;
+      if (img.dataset.src) {
+        img.src = img.dataset.src;
+        delete img.dataset.src;
+      }
+      // Resolves true only when the image has decoded content to show.
+      return img.decode().then(function () { return true; }, function () {
+        return img.complete && img.naturalWidth > 0;
+      });
+    }
+
+    function paused() {
+      return userPaused || hoverPaused || focusPaused || document.hidden;
+    }
+
+    function nextIndex() {
+      for (let step = 1; step < slides.length; step++) {
+        const index = (current + step) % slides.length;
+        if (!slides[index].failed) return index;
+      }
+      return current;
+    }
+
+    function schedule() {
+      clearTimeout(timer);
+      timer = null;
+      controls.classList.toggle("slideshow-paused", paused());
+      if (!paused()) timer = setTimeout(function () { show(nextIndex(), true); }, INTERVAL);
+    }
+
+    function show(index, automatic) {
+      const ticket = ++request;
+      clearTimeout(timer);
+      load(index).then(function (ready) {
+        if (ticket !== request) return;
+        // A pause that began while the image decoded wins over a pending automatic advance.
+        if (automatic && paused()) return schedule();
+        if (!ready) {
+          // Keep the current screenshot rather than fading to a broken image.
+          slides[index].failed = true;
+          return schedule();
+        }
+        slides[index].failed = false;
+        if (index !== current) {
+          const outgoing = slides[current].img;
+          const incoming = slides[index].img;
+          slides.forEach(function (slide) { slide.img.classList.remove("is-leaving"); });
+          clearTimeout(leavingTimer);
+          outgoing.classList.remove("is-active");
+          outgoing.classList.add("is-leaving");
+          outgoing.setAttribute("aria-hidden", "true");
+          incoming.classList.add("is-active");
+          incoming.removeAttribute("aria-hidden");
+          leavingTimer = setTimeout(function () { outgoing.classList.remove("is-leaving"); }, FADE);
+          dots[current].setAttribute("aria-current", "false");
+          dots[index].setAttribute("aria-current", "true");
+          current = index;
+          caption.classList.add("is-changing");
+          setTimeout(function () {
+            caption.textContent = slides[index].name;
+            caption.classList.remove("is-changing");
+          }, reduceMotion.matches ? 0 : 150);
+        }
+        load(nextIndex());
+        schedule();
+      });
+    }
+
+    function setUserPaused(value) {
+      userPaused = value;
+      pauseButton.setAttribute("aria-pressed", String(value));
+      pauseButton.setAttribute("aria-label", value ? "Play slideshow" : "Pause slideshow");
+      pauseButton.querySelector(".icon-pause").hidden = value;
+      pauseButton.querySelector(".icon-play").hidden = !value;
+      schedule();
+    }
+
+    pauseButton.addEventListener("click", function () { setUserPaused(!userPaused); });
+    screen.addEventListener("mouseenter", function () { hoverPaused = true; schedule(); });
+    screen.addEventListener("mouseleave", function () { hoverPaused = false; schedule(); });
+    // Pause for keyboard focus only: a mouse click on Play focuses the button in some browsers.
+    controls.addEventListener("focusin", function (event) {
+      let keyboard = false;
+      try { keyboard = event.target.matches(":focus-visible"); } catch (error) { /* unsupported */ }
+      focusPaused = keyboard;
+      schedule();
+    });
+    controls.addEventListener("pointerdown", function () { focusPaused = false; });
+    controls.addEventListener("focusout", function (event) {
+      if (!controls.contains(event.relatedTarget)) { focusPaused = false; schedule(); }
+    });
+    document.addEventListener("visibilitychange", schedule);
+
+    screen.classList.add("is-slideshow");
+    controls.hidden = false;
+    setUserPaused(userPaused);
+    load(1);
+  })();
 
   fetch("https://api.github.com/repos/denmanjohn-maker/pickleball-screensaver/releases/latest")
     .then(function (response) {
