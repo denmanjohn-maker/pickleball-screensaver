@@ -130,16 +130,20 @@
   .hero-theme.is-changing { opacity: 0; }
   .slide-controls { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; }
   .slide-controls[hidden] { display: none; }
-  .slide-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+  .slide-dots { display: flex; flex-wrap: wrap; justify-content: center; }
+  /* 24 px hit box per dot (WCAG 2.2 target size); the visible pill is drawn inside it. */
   .slide-dot {
-    position: relative; width: 8px; height: 8px; padding: 0; border: 0; border-radius: 999px; overflow: hidden;
-    background: var(--border); cursor: pointer; transition: width .35s ease, background-color .35s ease;
+    position: relative; width: 24px; height: 24px; padding: 0; border: 0; background: transparent;
+    cursor: pointer; transition: width .35s ease;
   }
-  .slide-dot::before { content: ""; position: absolute; inset: -8px -3px; } /* larger hit target */
-  .slide-dot:hover { background: var(--text-dim); }
-  .slide-dot[aria-current="true"] { width: 28px; background: rgba(87, 208, 223, .3); }
+  .slide-dot::before, .slide-dot::after { content: ""; position: absolute; inset: 8px; border-radius: 999px; }
+  .slide-dot::before { background: var(--border); transition: background-color .35s ease; }
+  .slide-dot:hover::before { background: var(--text-dim); }
+  .slide-dot::after { display: none; }
+  .slide-dot[aria-current="true"] { width: 44px; }
+  .slide-dot[aria-current="true"]::before { background: rgba(87, 208, 223, .3); }
   .slide-dot[aria-current="true"]::after {
-    content: ""; position: absolute; inset: 0; background: var(--cyan); border-radius: inherit;
+    display: block; background: var(--cyan);
     transform-origin: left; animation: slide-progress var(--slide-ms, 3000ms) linear forwards;
   }
   .slideshow-paused .slide-dot[aria-current="true"]::after { animation: none; transform: none; }
@@ -153,7 +157,7 @@
   .slide-pause svg[hidden] { display: none; }
   @media (prefers-reduced-motion: reduce) {
     .monitor-screen.is-slideshow img { transform: none; transition: opacity .01s; }
-    .hero-theme, .slide-dot { transition: none; }
+    .hero-theme, .slide-dot, .slide-dot::before { transition: none; }
   }
   .monitor-stand { width: 22%; height: 26px; margin: 0 auto; background: linear-gradient(#0f1c22, #0a1317); clip-path: polygon(12% 0, 88% 0, 100% 100%, 0 100%); }
   .monitor-base { width: 34%; height: 8px; margin: 0 auto; border-radius: 0 0 8px 8px; background: #13232a; }
@@ -518,7 +522,7 @@
         img.setAttribute("aria-hidden", "true");
         screen.appendChild(img);
       }
-      return { img: img, name: panel.querySelector("h3").textContent };
+      return { img: img, name: panel.querySelector("h3").textContent, failed: false };
     });
     if (slides.length < 2) return;
 
@@ -536,7 +540,7 @@
       dot.className = "slide-dot";
       dot.setAttribute("aria-label", "Show " + slide.name);
       dot.setAttribute("aria-current", String(index === 0));
-      dot.addEventListener("click", function () { show(index); });
+      dot.addEventListener("click", function () { show(index, false); });
       dotsBox.appendChild(dot);
       return dot;
     });
@@ -548,25 +552,44 @@
         img.src = img.dataset.src;
         delete img.dataset.src;
       }
-      return img.decode().catch(function () { /* Show it anyway; the browser will finish painting. */ });
+      // Resolves true only when the image has decoded content to show.
+      return img.decode().then(function () { return true; }, function () {
+        return img.complete && img.naturalWidth > 0;
+      });
     }
 
     function paused() {
       return userPaused || hoverPaused || focusPaused || document.hidden;
     }
 
+    function nextIndex() {
+      for (let step = 1; step < slides.length; step++) {
+        const index = (current + step) % slides.length;
+        if (!slides[index].failed) return index;
+      }
+      return current;
+    }
+
     function schedule() {
       clearTimeout(timer);
       timer = null;
       controls.classList.toggle("slideshow-paused", paused());
-      if (!paused()) timer = setTimeout(function () { show((current + 1) % slides.length); }, INTERVAL);
+      if (!paused()) timer = setTimeout(function () { show(nextIndex(), true); }, INTERVAL);
     }
 
-    function show(index) {
+    function show(index, automatic) {
       const ticket = ++request;
       clearTimeout(timer);
-      load(index).then(function () {
+      load(index).then(function (ready) {
         if (ticket !== request) return;
+        // A pause that began while the image decoded wins over a pending automatic advance.
+        if (automatic && paused()) return schedule();
+        if (!ready) {
+          // Keep the current screenshot rather than fading to a broken image.
+          slides[index].failed = true;
+          return schedule();
+        }
+        slides[index].failed = false;
         if (index !== current) {
           const outgoing = slides[current].img;
           const incoming = slides[index].img;
@@ -587,7 +610,7 @@
             caption.classList.remove("is-changing");
           }, reduceMotion.matches ? 0 : 150);
         }
-        load((index + 1) % slides.length);
+        load(nextIndex());
         schedule();
       });
     }
@@ -604,7 +627,14 @@
     pauseButton.addEventListener("click", function () { setUserPaused(!userPaused); });
     screen.addEventListener("mouseenter", function () { hoverPaused = true; schedule(); });
     screen.addEventListener("mouseleave", function () { hoverPaused = false; schedule(); });
-    controls.addEventListener("focusin", function () { focusPaused = true; schedule(); });
+    // Pause for keyboard focus only: a mouse click on Play focuses the button in some browsers.
+    controls.addEventListener("focusin", function (event) {
+      let keyboard = false;
+      try { keyboard = event.target.matches(":focus-visible"); } catch (error) { /* unsupported */ }
+      focusPaused = keyboard;
+      schedule();
+    });
+    controls.addEventListener("pointerdown", function () { focusPaused = false; });
     controls.addEventListener("focusout", function (event) {
       if (!controls.contains(event.relatedTarget)) { focusPaused = false; schedule(); }
     });

@@ -73,7 +73,10 @@ final class WebsiteCheck: NSObject, WKNavigationDelegate {
                         classicActive: document.querySelectorAll(".monitor-screen img.is-active").length === 1 &&
                             document.querySelector(".monitor-screen img").classList.contains("is-active"),
                         caption: document.querySelector(".hero-theme").textContent,
+                        firstDotCurrent: document.querySelector(".slide-dot")?.getAttribute("aria-current") === "true",
                     };
+                    // Stop automatic rotation so the slow checks below cannot race a correct advance.
+                    if (!noScript) document.querySelector(".slide-pause").click();
                     assert(document.documentElement.scrollWidth <= window.innerWidth, "Horizontal overflow");
                     const pageText = document.documentElement.outerHTML.toLowerCase();
                     assert(!pageText.includes("windows") && !pageText.includes(".msi"), "Page still mentions Windows");
@@ -137,7 +140,7 @@ final class WebsiteCheck: NSObject, WKNavigationDelegate {
                         assert(heroImages.length === 11 && dots.length === 11, "Hero slideshow must include every gallery screenshot");
                         assert(heroImages.every((img, i) => (img.getAttribute("src") || img.dataset.src) ===
                                                 panels[i].querySelector("img").getAttribute("src")), "Hero slide order differs from gallery");
-                        assert(dots[0].getAttribute("aria-current") === "true", "First slideshow dot not current");
+                        assert(heroStart.firstDotCurrent, "First slideshow dot not current");
                         dots[3].click();
                         for (let i = 0; i < 100 && !heroImages[3].classList.contains("is-active"); i++) {
                             await new Promise(resolve => setTimeout(resolve, 20));
@@ -147,10 +150,11 @@ final class WebsiteCheck: NSObject, WKNavigationDelegate {
                         assert(dots[3].getAttribute("aria-current") === "true" &&
                                dots.filter(d => d.getAttribute("aria-current") === "true").length === 1, "Slideshow dot state wrong");
                         assert(document.querySelector(".hero-theme").textContent === "Ink-and-paper", "Hero caption not updated");
-                        const wasPaused = pause.getAttribute("aria-pressed");
+                        assert(pause.getAttribute("aria-pressed") === "true", "Pause button did not pause");
                         pause.click();
-                        assert(pause.getAttribute("aria-pressed") !== wasPaused, "Pause button does not toggle");
-                        pause.click();
+                        assert(pause.getAttribute("aria-pressed") === "false" &&
+                               !heroControls.classList.contains("slideshow-paused"),
+                               "Play did not resume rotation (pointer focus must not keep it paused)");
                         dots[0].click();
                         assert(document.documentElement.scrollWidth <= innerWidth, "Slideshow creates horizontal overflow");
                     }
