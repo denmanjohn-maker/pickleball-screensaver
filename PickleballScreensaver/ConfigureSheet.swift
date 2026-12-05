@@ -4,6 +4,11 @@ import ScreenSaver
 
 // MARK: - Configure sheet
 
+/// Top-aligned scroll document for the Options sheet.
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 /// Programmatic options panel shown from System Settings ("Options…").
 /// The owning view must keep this controller alive for the sheet's lifetime,
 /// and dismissal must go through sheetParent.endSheet — System Settings hangs
@@ -106,6 +111,7 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         drillLevelPopup.selectItem(at: Self.drillLevelChoices.firstIndex(of: drillSettings.drillLevel) ?? 0)
         updateEnabledState()
         refreshPictureStatus()
+        window.contentView?.layoutSubtreeIfNeeded()
     }
 
     // MARK: Layout
@@ -218,13 +224,20 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         settingsStack.orientation = .vertical
         settingsStack.alignment = .leading
         settingsStack.spacing = 10
-        settingsStack.translatesAutoresizingMaskIntoConstraints = true
-        let settingsWidth: CGFloat = 420
-        let settingsHeight = settingsStack.fittingSize.height
-        settingsStack.setFrameSize(NSSize(width: settingsWidth, height: settingsHeight))
+        settingsStack.translatesAutoresizingMaskIntoConstraints = false
+        for label in [locationLabel, tournamentsHintLabel, profileHintLabel, photosStatusLabel] {
+            label.preferredMaxLayoutWidth = 380
+        }
+
+        // The document sizes itself from the stack via Auto Layout, so rows
+        // stay inside it when refresh() fills the wrapping labels. Flipped so
+        // the settings start at the top of the scroll view.
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(settingsStack)
 
         let scroll = NSScrollView()
-        scroll.documentView = settingsStack
+        scroll.documentView = document
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.drawsBackground = false
@@ -250,17 +263,21 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
             tournamentsHintLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
             profileHintLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
             photosStatusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
+            settingsStack.topAnchor.constraint(equalTo: document.topAnchor),
+            settingsStack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            settingsStack.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor),
+            settingsStack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         ])
         buttonRow.trailingAnchor.constraint(equalTo: root.trailingAnchor).isActive = true
         scroll.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
         let usableHeight = (NSScreen.main?.visibleFrame.height ?? 900) - 80
         let maximumHeight = min(760, max(520, usableHeight))
-        let desiredHeight = settingsHeight + buttonRow.fittingSize.height + 72
+        let desiredHeight = settingsStack.fittingSize.height + buttonRow.fittingSize.height + 72
         panel.setContentSize(NSSize(width: 460, height: min(maximumHeight, desiredHeight)))
         content.layoutSubtreeIfNeeded()
-        _ = settingsStack.scrollToVisible(
-            NSRect(x: 0, y: max(0, settingsHeight - 1), width: settingsWidth, height: 1)
-        )
         return panel
     }
 

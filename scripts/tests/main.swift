@@ -282,10 +282,10 @@ if !CommandLine.arguments.contains("--engine-only") {
     for popup in popups(in: content) {
         if let document = popup.enclosingScrollView?.documentView {
             check(document.bounds.contains(popup.convert(popup.bounds, to: document)),
-                  "Options popup clipped in scroll document")
+                  "Options popup \(popup.itemTitles.first ?? "?") clipped in scroll document")
         } else {
             check(content.bounds.contains(popup.convert(popup.bounds, to: content)),
-                  "Options popup clipped")
+                  "Options popup \(popup.itemTitles.first ?? "?") clipped")
         }
     }
 }
