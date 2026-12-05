@@ -34,3 +34,11 @@ jobs:
         run: make test
       - name: Build universal screensaver
         run: make
+      # TEMPORARY: render the appearance gallery for PR review/commit.
+      - name: Render appearance gallery
+        run: ./scripts/preview/theme-shots.sh
+      - name: Upload gallery screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: theme-shots
+          path: docs/screenshot-*.jpg
