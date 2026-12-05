@@ -31,8 +31,10 @@
   @font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
   @font-face { font-family: "Barlow Condensed"; src: url("fonts/barlow-condensed-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
   @font-face { font-family: "Inter"; src: url("fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: "Monoton"; src: url("fonts/monoton-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
   :root {
     --display: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+    --brand: "Monoton", "Barlow Condensed", "Arial Narrow", sans-serif;
     --body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     --bg: #07131a;
     --bg-raised: #0d1d26;
@@ -104,7 +106,14 @@
     display: inline-flex; align-items: center; gap: 10px; text-decoration: none;
     font-family: var(--display); font-weight: 700; font-size: 22px; letter-spacing: 0.06em; text-transform: uppercase;
   }
-  .nav-brand img { width: 36px; height: 36px; border-radius: 9px; }
+  .nav-brand img { width: 42px; height: 42px; border-radius: 10px; flex: none; }
+  .brand-name {
+    font-family: var(--brand); font-weight: 400; font-size: 25px; letter-spacing: 0.04em; line-height: 1.15;
+    filter: drop-shadow(0 0 6px rgba(255, 61, 127, .45));
+  }
+  /* The wide brand and the full link row only share one line above ~1000 px. */
+  @media (max-width: 1000px) { .brand-name { font-size: 21px; } .nav-links a.hide-s { display: none; } }
+  @media (max-width: 480px) { .brand-name { font-size: 19px; } }
   .nav-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; }
   .nav-links a { color: var(--text-dim); text-decoration: none; font-size: 15px; font-weight: 500; }
   .nav-links a:hover { color: var(--text); }
@@ -283,7 +292,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <div class="page">
   <nav class="topnav" aria-label="Site">
-    <a class="nav-brand" href="index.html"><img src="icon.png" alt="" width="36" height="36">Pickleball Screensaver</a>
+    <a class="nav-brand" href="index.html"><img src="icon.png" alt="" width="42" height="42"><span class="brand-name sunset-text">Pickleball Screensaver</span></a>
     <div class="nav-links">
       <a class="hide-s" href="#screens-title">Appearances</a>
       <a class="hide-s" href="#features-title">Features</a>
