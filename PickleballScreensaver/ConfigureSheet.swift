@@ -263,10 +263,13 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
             tournamentsHintLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
             profileHintLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
             photosStatusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
-            settingsStack.topAnchor.constraint(equalTo: document.topAnchor),
-            settingsStack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            settingsStack.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor),
-            settingsStack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            // Pop-up and button frames extend a few points past their
+            // alignment rects (bezel/shadow), so pad the document edges to
+            // keep the first and last rows' frames inside it.
+            settingsStack.topAnchor.constraint(equalTo: document.topAnchor, constant: 4),
+            settingsStack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 4),
+            settingsStack.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor, constant: -4),
+            settingsStack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -12),
             document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
@@ -275,7 +278,7 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         scroll.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
         let usableHeight = (NSScreen.main?.visibleFrame.height ?? 900) - 80
         let maximumHeight = min(760, max(520, usableHeight))
-        let desiredHeight = settingsStack.fittingSize.height + buttonRow.fittingSize.height + 72
+        let desiredHeight = settingsStack.fittingSize.height + 16 + buttonRow.fittingSize.height + 72
         panel.setContentSize(NSSize(width: 460, height: min(maximumHeight, desiredHeight)))
         content.layoutSubtreeIfNeeded()
         return panel
