@@ -39,6 +39,16 @@ struct Theme {
     var teamA: NSColor
     var teamB: NSColor
     var glowStrength: CGFloat       // 0 = no neon glow pass; 1 = full blacklight glow
+    // Clock lettering: a left-to-right gradient and optional neon glow. The
+    // default is the download page's sunset brand (#ffe14d → #ff9a3d → #ff3d7f).
+    var clockGradient: [CGColor] = Theme.sunsetGradient
+    var clockGlow: CGColor? = CGColor(red: 1, green: 0.24, blue: 0.50, alpha: 0.45)
+
+    static let sunsetGradient: [CGColor] = [
+        CGColor(red: 1, green: 0.882, blue: 0.302, alpha: 1),
+        CGColor(red: 1, green: 0.604, blue: 0.239, alpha: 1),
+        CGColor(red: 1, green: 0.239, blue: 0.498, alpha: 1),
+    ]
 
     static let classic = Theme(
         courtSurface: CGColor(red: 0.30, green: 0.53, blue: 0.40, alpha: 1),
@@ -97,7 +107,12 @@ struct Theme {
         ghostFill:    CGColor(red: 0.10, green: 0.02, blue: 0.12, alpha: 1),
         teamA:        NSColor(calibratedRed: 0.15, green: 0.90, blue: 1.0, alpha: 1),
         teamB:        NSColor(calibratedRed: 1.0, green: 0.30, blue: 0.78, alpha: 1),
-        glowStrength: 1
+        glowStrength: 1,
+        // Electric cyan → violet → hot magenta
+        clockGradient: [CGColor(red: 0.20, green: 1.0, blue: 0.95, alpha: 1),
+                        CGColor(red: 0.66, green: 0.36, blue: 1.0, alpha: 1),
+                        CGColor(red: 1.0, green: 0.24, blue: 0.80, alpha: 1)],
+        clockGlow: CGColor(red: 0.66, green: 0.36, blue: 1.0, alpha: 0.60)
     )
 
     static func named(_ name: String) -> Theme {

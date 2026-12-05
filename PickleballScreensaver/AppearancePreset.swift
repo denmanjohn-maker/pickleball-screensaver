@@ -91,6 +91,12 @@ enum AppearancePreset: String, CaseIterable {
             t.accent = NSColor(calibratedRed: 0.44, green: 0.30, blue: 0.09, alpha: 1)
             t.teamA = NSColor(calibratedRed: 0.06, green: 0.40, blue: 0.49, alpha: 1)
             t.teamB = NSColor(calibratedRed: 0.65, green: 0.25, blue: 0.17, alpha: 1)
+            // Ink teal → umber → rust; no glow on paper
+            t.clockGradient = [
+                color(0.06, 0.40, 0.49),
+                color(0.44, 0.30, 0.09),
+                color(0.65, 0.25, 0.17)]
+            t.clockGlow = nil
             return t
         case .rallyPainting:
             var t = Theme.classic
@@ -103,6 +109,12 @@ enum AppearancePreset: String, CaseIterable {
             t.usesBackgroundImage = false
             t.backgroundGlowInner = color(0.09, 0.14, 0.18, 0.28)
             t.backgroundGlowOuter = color(0.025, 0.035, 0.05, 0)
+            // Watercolor teal → lavender → rose
+            t.clockGradient = [
+                color(0.45, 0.82, 0.86),
+                color(0.72, 0.64, 0.96),
+                color(0.98, 0.60, 0.66)]
+            t.clockGlow = color(0.72, 0.64, 0.96, 0.40)
             return t
         case .sunFadedRecLeague:
             var t = Theme.classic
@@ -130,6 +142,12 @@ enum AppearancePreset: String, CaseIterable {
             t.accent = NSColor(calibratedRed: 0.73, green: 0.34, blue: 0.14, alpha: 1)
             t.teamA = NSColor(calibratedRed: 0.08, green: 0.39, blue: 0.43, alpha: 1)
             t.teamB = NSColor(calibratedRed: 0.72, green: 0.28, blue: 0.16, alpha: 1)
+            // Faded cream → peach → dusty rose
+            t.clockGradient = [
+                color(0.97, 0.90, 0.72),
+                color(0.98, 0.71, 0.46),
+                color(0.91, 0.52, 0.46)]
+            t.clockGlow = color(0.98, 0.71, 0.46, 0.30)
             return t
         case .saturdayBroadcast:
             var t = Theme.classic
@@ -157,6 +175,12 @@ enum AppearancePreset: String, CaseIterable {
             t.accent = NSColor(calibratedRed: 1, green: 0.57, blue: 0.22, alpha: 1)
             t.teamA = NSColor(calibratedRed: 0.23, green: 0.83, blue: 0.84, alpha: 1)
             t.teamB = NSColor(calibratedRed: 0.98, green: 0.38, blue: 0.30, alpha: 1)
+            // Broadcast cream → orange → coral
+            t.clockGradient = [
+                color(0.99, 0.92, 0.72),
+                color(1, 0.57, 0.22),
+                color(0.98, 0.38, 0.30)]
+            t.clockGlow = color(1, 0.57, 0.22, 0.45)
             return t
         case .pictureReveal:
             // Silver scratch-card cover; the ball erases it to show a photo.
@@ -175,6 +199,12 @@ enum AppearancePreset: String, CaseIterable {
             t.backgroundGlowInner = color(0.22, 0.24, 0.28, 0.45)
             t.backgroundGlowOuter = color(0.07, 0.08, 0.10, 0)
             t.accent = NSColor(calibratedRed: 0.98, green: 0.78, blue: 0.30, alpha: 1)
+            // White → silver → gold
+            t.clockGradient = [
+                color(1, 1, 1),
+                color(0.80, 0.82, 0.87),
+                color(0.98, 0.78, 0.30)]
+            t.clockGlow = color(1, 1, 1, 0.35)
             return t
         case .valentines:
             // Love Match: rose court, hot-pink heart ball, hearts on the breeze.
@@ -202,6 +232,12 @@ enum AppearancePreset: String, CaseIterable {
             t.accent = NSColor(calibratedRed: 1, green: 0.42, blue: 0.62, alpha: 1)
             t.teamA = NSColor(calibratedRed: 0.95, green: 0.08, blue: 0.20, alpha: 1)
             t.teamB = NSColor(calibratedRed: 1, green: 0.55, blue: 0.80, alpha: 1)
+            // Blush → hot pink → crimson
+            t.clockGradient = [
+                color(1, 0.82, 0.89),
+                color(1, 0.42, 0.62),
+                color(0.95, 0.10, 0.30)]
+            t.clockGlow = color(1, 0.30, 0.55, 0.50)
             return t
         case .halloween:
             // Haunted Court: moonlit slate, glowing orange lines, a jack-o'-lantern ball.
@@ -231,6 +267,12 @@ enum AppearancePreset: String, CaseIterable {
             t.teamA = NSColor(calibratedRed: 1, green: 0.50, blue: 0.05, alpha: 1)
             t.teamB = NSColor(calibratedRed: 0.55, green: 1, blue: 0.25, alpha: 1)
             t.glowStrength = 0.6
+            // Slime lime → candy-corn yellow → pumpkin
+            t.clockGradient = [
+                color(0.62, 1, 0.30),
+                color(1, 0.82, 0.20),
+                color(1, 0.48, 0.04)]
+            t.clockGlow = color(1, 0.50, 0.05, 0.50)
             return t
         case .christmas:
             // Candy Cane Classic: evergreen and crimson, tinsel net, ornament ball, snow.
@@ -258,6 +300,12 @@ enum AppearancePreset: String, CaseIterable {
             t.accent = NSColor(calibratedRed: 1, green: 0.82, blue: 0.25, alpha: 1)
             t.teamA = NSColor(calibratedRed: 1, green: 0.18, blue: 0.22, alpha: 1)
             t.teamB = NSColor(calibratedRed: 0.25, green: 0.90, blue: 0.40, alpha: 1)
+            // Gold → snow → candy red
+            t.clockGradient = [
+                color(1, 0.82, 0.25),
+                color(1, 0.97, 0.88),
+                color(1, 0.22, 0.26)]
+            t.clockGlow = color(1, 0.82, 0.30, 0.45)
             return t
         case .fourthOfJuly:
             // Star-Spangled Smash: striped kitchen, starry boxes, comet ball, fireworks.
@@ -285,6 +333,12 @@ enum AppearancePreset: String, CaseIterable {
             t.accent = NSColor(calibratedRed: 1, green: 0.30, blue: 0.25, alpha: 1)
             t.teamA = NSColor(calibratedRed: 1, green: 0.22, blue: 0.25, alpha: 1)
             t.teamB = NSColor(calibratedRed: 0.35, green: 0.60, blue: 1, alpha: 1)
+            // Red → white → blue
+            t.clockGradient = [
+                color(1, 0.30, 0.30),
+                color(1, 1, 1),
+                color(0.40, 0.62, 1)]
+            t.clockGlow = color(1, 1, 1, 0.40)
             return t
         }
     }

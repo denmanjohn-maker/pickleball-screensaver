@@ -96,7 +96,11 @@ live floor bounces without parsing logs.
 
 **Rendering** — all drawing is done with CoreGraphics in `drawRect`. The view
 renders a perspective-projected pickleball court with animated paddles, a
-scoreboard, and a left-rail widget stack. `AppearancePreset.swift` defines the
+scoreboard, and a left-rail widget stack. The clock and TEAM A/B labels use Monoton, the
+download page's brand face: `BrandFont.swift` registers the bundled
+`Resources/Monoton-Regular.ttf` for the process (falling back to SF Rounded).
+Each `Theme` carries a `clockGradient` and optional `clockGlow`; Classic uses
+the site's sunset brand gradient and pink glow, other appearances complementary ones. `AppearancePreset.swift` defines the
 thirteen mutually exclusive choices and their `Theme` palettes. Holiday Auto
 resolves by month (Feb/Jul/Oct/Dec → Love Match/Star-Spangled Smash/Haunted
 Court/Candy Cane Classic, else Classic); the view keeps `selectedPreset` and the
