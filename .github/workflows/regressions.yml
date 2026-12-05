@@ -41,4 +41,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: theme-shots
-          path: docs/screenshot-*.jpg
+          path: docs/screenshot*.jpg
