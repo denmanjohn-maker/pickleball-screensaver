@@ -1786,6 +1786,17 @@ class PickleballScreensaverView: ScreenSaverView {
 
     // MARK: - Scoreboard (stable team identities, independent of camera yaw)
 
+    /// Monoton's space is very narrow, so spaces get extra tracking to keep
+    /// "TEAM A" from reading as "TEAMA" and the names off the score digits.
+    private func teamLabel(_ text: String, _ size: CGFloat, _ color: NSColor) -> NSAttributedString {
+        let label = NSMutableAttributedString(string: text, attributes: teamLabelAttrs(size, color))
+        guard BrandFont.font(size) != nil else { return label }
+        for (i, ch) in text.utf16.enumerated() where ch == 0x20 {
+            label.addAttribute(.kern, value: size * 0.30, range: NSRange(location: i, length: 1))
+        }
+        return label
+    }
+
     /// Team names in Monoton, solid in the team's color (it identifies the
     /// side) with a matching neon glow when the theme glows.
     private func teamLabelAttrs(_ size: CGFloat, _ color: NSColor) -> [NSAttributedString.Key: Any] {
@@ -1814,12 +1825,12 @@ class PickleballScreensaverView: ScreenSaverView {
         let scoreAttrs = textAttrs(size, .semibold, alpha: 0.90, monoDigits: true)
 
         let score = NSMutableAttributedString()
-        score.append(NSAttributedString(string: "TEAM A  ", attributes: teamLabelAttrs(size, theme.teamA)))
+        score.append(teamLabel("TEAM A  ", size, theme.teamA))
         // Love Match calls a zero what tennis does
         let call: (Int) -> String = { self.appearancePreset == .valentines && $0 == 0 ? "LOVE" : "\($0)" }
         score.append(NSAttributedString(string: "\(call(engine.nearScore))  –  \(call(engine.farScore))",
                                         attributes: scoreAttrs))
-        score.append(NSAttributedString(string: "  TEAM B", attributes: teamLabelAttrs(size, theme.teamB)))
+        score.append(teamLabel("  TEAM B", size, theme.teamB))
         let sz = score.size()
         let x0 = sceneRect.midX - sz.width / 2
 
