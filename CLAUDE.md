@@ -25,7 +25,7 @@ desktop/mobile sizes and with page JavaScript disabled.
 
 ```sh
 swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
-  -framework Cocoa -framework ScreenSaver \
+  -framework Cocoa -framework Photos -framework ScreenSaver \
   PickleballScreensaver/*.swift scripts/preview/main.swift -o /tmp/pbpreview
 /tmp/pbpreview <outDir> [seconds] [startClock] [flags]
 ```
@@ -36,11 +36,14 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
 - `--stats` — per-shot log lines plus end-of-run aggregates (rally-length histogram, backhand %, cross-court dink %, ending mix)
 - `--sim-only` — run the simulation without rendering; use long durations (600+) with `--stats` for distribution checks
 - `--singles` / `--doubles` — force the game format
+- `--profile=casual|dink-battle|fast-hands|power-game` — override rally personality
 - `--blacklight` — force the neon-on-black theme
 - `--appearance=classic|blacklight|living-court|ink-and-paper|rally-painting|picture-reveal|valentines|halloween|christmas|fourth-of-july|holiday-auto|…` —
   override saved Appearance; `--classic` and `--blacklight` remain supported
 - `--date=YYYY-MM-DD` — synthetic calendar date (UTC) for the clock, daily drill, and
   Holiday Auto's month (seeded runs otherwise use a fixed October day)
+- `--rotation=classic,blacklight,…` / `--rotation-minutes=N` — synthetic appearance rotation
+- `--weather=CODE --local-time=HH:MM [--day|--night]` — synthetic atmosphere
 - `--picture=PATH` — image hidden under the Picture Reveal court (default: bundled
   `background.png`; previews never download photos)
 - `--force-drop` / `--force-drive` — every third shot is a drop / drive
@@ -61,7 +64,7 @@ is checked against the actual integer display-step count, including fractional
 durations. Simulation tunables
 are forwarded from the view to `RallyEngine`.
 
-`scripts/preview/theme-shots.sh` regenerates the download page's eleven appearance
+`scripts/preview/theme-shots.sh` regenerates the download page's eleven fixed appearance-gallery
 screenshots. All but Rally Painting use the same seed and frame; Rally Painting
 uses a later frame to show accumulated artwork. All use no-spin framing.
 Defaults are seed 42, frame 210 (about 7 seconds), and painting frame 3000
@@ -97,6 +100,9 @@ drawn `appearancePreset`, re-resolving at minute boundaries and on `previewDate`
 game format are chosen in Options (`ThemeSettings` / `MatchSettings`, existing
 keys `Theme` / `GameFormat`).
 
+`AppearanceRotation.swift` owns a stable elapsed-time rotation schedule; the
+view applies selected presets without reseeding the rally.
+
 **Artwork** — `ArtEffects.swift` owns bounded ripple/halo lifetimes and
 court-space brushstrokes. The view adapts the engine's ordered `frameEvents`
 once after each step; drawing never advances artwork or gameplay. Living Court
@@ -109,7 +115,10 @@ randomness. `PictureReveal.swift` owns Picture Reveal: a court-space gray mask
 the ball's ground track erases during live play, warped with the photo onto the
 projected court by Core Image (cached per mask revision/projection). A game end
 shows the full photo; the next game's first contact swaps in a queued photo from
-`PictureProvider` (picsum.photos, full-screen saver only). Appearance changes, reseeds, and format changes reset visual history.
+`PictureProvider` (Picsum), `PhotosPictureProvider` (PhotoKit album IDs), or
+`FolderPictureProvider` (security-scoped local bookmarks). Photos are never
+copied or uploaded and decoding stays off the render thread. Appearance changes,
+reseeds, and format changes reset visual history.
 `HolidayEffects.swift` owns the four holiday looks: sky decor (hearts, bats and
 moon, snow, fireworks), court decals, net decorations, impact bursts, and costumed
 ball/trail renderers. It reads the same `ArtFrame` events, uses its own SplitMix64
@@ -122,14 +131,17 @@ across rotations. `MotionSettings` persists `CourtMotion` (`slow`, `standard`,
 or `still`) and the view also honors macOS Reduce motion. Animation dt uses
 system uptime; wall-clock time only schedules the minute-boundary spin.
 High lobs use a flight-aware, eased zoom; Reduce motion uses fixed extra headroom.
+`Atmosphere.swift` maps time-of-day and Open-Meteo WMO conditions to restrained
+background tint, haze, clouds, rain, or snow; gameplay and court colors do not change.
 
 **Widget rail** — the left rail shows weather, tournaments, and drill of the day. Each card is toggled from the Options sheet and drawn each frame from a cached snapshot. The clock and stable Team A/Team B score sit below the court.
 
-**Providers** — two provider classes are called from `animateOneFrame`. They self-throttle using a `nextFetch: TimeInterval` sentinel so they never block the render loop:
+**Providers** — asynchronous providers are called from `animateOneFrame`. Network providers self-throttle using a `nextFetch: TimeInterval` sentinel so they never block the render loop:
 - `WeatherProvider` — fetches Open-Meteo every 30 min (2 min retry). No API key.
 - `TournamentProvider` — fetches pickleballtournamentapi.com every hour (10 min retry). Matches the weather city to the nearest of 25 hard-coded US metros; shows an "unsupported region" message if the city is >60 miles from any of them. No API key.
+- `PictureProvider`, `PhotosPictureProvider`, and `FolderPictureProvider` — one queued image at a time for Picture Reveal.
 
-**Settings** — all user preferences are stored in `ScreenSaverDefaults` under module `com.pickleball.screensaver`. Each settings struct (`WeatherSettings`, `TournamentSettings`, `DrillSettings`) has `load()` / `save()` that read/write those defaults. The configure sheet is `ConfigureSheetController` in `ConfigureSheet.swift`; it is a programmatic `NSPanel` (no XIB).
+**Settings** — all user preferences are stored in `ScreenSaverDefaults` under module `com.pickleball.screensaver`. Settings structs include rotation choices, the named `MatchProfile`, picture source, weather, tournaments, drills, and motion. `ConfigureSheetController` in `ConfigureSheet.swift` is a programmatic `NSPanel` (no XIB).
 
 **Geocoding** — `GeocodingClient` in `WeatherProvider.swift` calls the Open-Meteo geocoding API to resolve city names to lat/lon; it is only used from the configure sheet's "Look Up" button.
 

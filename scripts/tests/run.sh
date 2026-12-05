@@ -24,7 +24,7 @@ if [[ $# == 0 || "${1:-}" == --release-only ]]; then
 fi
 compile() {
   swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
-    -framework Cocoa -framework ScreenSaver \
+    -framework Cocoa -framework Photos -framework ScreenSaver \
     PickleballScreensaver/*.swift "$1" -o "$2"
 }
 if [[ "${1:-}" == --art-only ]]; then

@@ -139,10 +139,31 @@ struct MotionSettings {
 
 struct ThemeSettings {
     var theme = "classic"
+    var rotationEnabled = false
+    var rotationThemeIDs: [String] = []
+    var rotationMinutes = 10
 
     var appearance: AppearancePreset {
         get { AppearancePreset(rawValue: theme) ?? .classic }
         set { theme = newValue.rawValue }
+    }
+
+    var rotationPresets: [AppearancePreset] {
+        get {
+            var seen = Set<String>()
+            let presets = rotationThemeIDs.compactMap { raw -> AppearancePreset? in
+                guard let preset = AppearancePreset(rawValue: raw), seen.insert(raw).inserted else { return nil }
+                return preset
+            }
+            return presets.isEmpty ? [appearance] : presets
+        }
+        set {
+            rotationThemeIDs = newValue.map(\.rawValue)
+        }
+    }
+
+    var safeRotationMinutes: Int {
+        [1, 5, 10, 15, 30, 60].contains(rotationMinutes) ? rotationMinutes : 10
     }
 
     private static let moduleName = "com.pickleball.screensaver"
@@ -154,18 +175,26 @@ struct ThemeSettings {
         var s = ThemeSettings()
         guard let d = defaults else { return s }
         s.theme = d.string(forKey: "Theme") ?? "classic"
+        s.rotationEnabled = d.bool(forKey: "AppearanceRotationEnabled")
+        s.rotationThemeIDs = d.stringArray(forKey: "AppearanceRotationThemes") ?? [s.theme]
+        let minutes = d.integer(forKey: "AppearanceRotationMinutes")
+        s.rotationMinutes = [1, 5, 10, 15, 30, 60].contains(minutes) ? minutes : 10
         return s
     }
 
     func save(to defaults: UserDefaults? = Self.defaults) {
         guard let d = defaults else { return }
         d.set(theme, forKey: "Theme")
+        d.set(rotationEnabled, forKey: "AppearanceRotationEnabled")
+        d.set(rotationPresets.map(\.rawValue), forKey: "AppearanceRotationThemes")
+        d.set(safeRotationMinutes, forKey: "AppearanceRotationMinutes")
         d.synchronize()
     }
 }
 
 struct MatchSettings {
     var format = "doubles"
+    var profile = MatchProfile.casual.rawValue
 
     private static let moduleName = "com.pickleball.screensaver"
     private static var defaults: ScreenSaverDefaults? {
@@ -176,12 +205,20 @@ struct MatchSettings {
         var s = MatchSettings()
         guard let d = defaults else { return s }
         s.format = d.string(forKey: "GameFormat") ?? "doubles"
+        let savedProfile = d.string(forKey: "MatchProfile") ?? MatchProfile.casual.rawValue
+        s.profile = MatchProfile(rawValue: savedProfile)?.rawValue ?? MatchProfile.casual.rawValue
         return s
     }
 
     func save() {
         guard let d = Self.defaults else { return }
         d.set(format, forKey: "GameFormat")
+        d.set(MatchProfile(rawValue: profile)?.rawValue ?? MatchProfile.casual.rawValue,
+              forKey: "MatchProfile")
         d.synchronize()
+    }
+
+    var matchProfile: MatchProfile {
+        MatchProfile(rawValue: profile) ?? .casual
     }
 }

@@ -112,6 +112,11 @@ struct WeatherSnapshot {
     var todayWindMax: Double     // mph
     var sunrise: String          // "6:34 AM"
     var sunset: String
+    var localMinute: Int?
+    var sunriseMinute: Int?
+    var sunsetMinute: Int?
+    var isDay: Bool?
+    var timeZoneIdentifier: String?
     var tomorrowMax: Double?
     var tomorrowMin: Double?
     var tomorrowPrecipProb: Int?
@@ -145,6 +150,11 @@ struct WeatherSnapshot {
         todayWindMax = wMax
         sunrise = Self.clockText(api.daily.sunrise.first)
         sunset = Self.clockText(api.daily.sunset.first)
+        localMinute = Self.minuteOfDay(api.current.time)
+        sunriseMinute = Self.minuteOfDay(api.daily.sunrise.first)
+        sunsetMinute = Self.minuteOfDay(api.daily.sunset.first)
+        isDay = api.current.is_day.map { $0 == 1 }
+        timeZoneIdentifier = api.timezone
         tomorrowMax = api.daily.temperature_2m_max.dropFirst().first
         tomorrowMin = api.daily.temperature_2m_min.dropFirst().first
         tomorrowPrecipProb = api.daily.precipitation_probability_max?.dropFirst().first.flatMap { $0 }
@@ -159,6 +169,14 @@ struct WeatherSnapshot {
         let h12 = h % 12 == 0 ? 12 : h % 12
         return String(format: "%d:%02d %@", h12, m, h < 12 ? "AM" : "PM")
     }
+
+    private static func minuteOfDay(_ iso: String?) -> Int? {
+        guard let iso, let separator = iso.firstIndex(of: "T") else { return nil }
+        let time = iso[iso.index(after: separator)...].split(separator: ":")
+        guard time.count >= 2, let hour = Int(time[0]), let minute = Int(time[1]),
+              (0..<24).contains(hour), (0..<60).contains(minute) else { return nil }
+        return hour * 60 + minute
+    }
 }
 
 // Open-Meteo JSON — property names mirror the API's snake_case fields
@@ -168,6 +186,8 @@ private struct OpenMeteoResponse: Decodable {
         let apparent_temperature: Double
         let weather_code: Int
         let wind_speed_10m: Double
+        let is_day: Int?
+        let time: String?
     }
     struct Daily: Decodable {
         let temperature_2m_max: [Double]
@@ -177,6 +197,7 @@ private struct OpenMeteoResponse: Decodable {
         let sunrise: [String]
         let sunset: [String]
     }
+    let timezone: String?
     let current: Current
     let daily: Daily
 }
@@ -207,7 +228,7 @@ final class WeatherProvider {
             URLQueryItem(name: "latitude", value: String(settings.latitude)),
             URLQueryItem(name: "longitude", value: String(settings.longitude)),
             URLQueryItem(name: "current",
-                         value: "temperature_2m,apparent_temperature,weather_code,wind_speed_10m"),
+                         value: "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day"),
             URLQueryItem(name: "daily",
                          value: "temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
                               + "wind_speed_10m_max,sunrise,sunset"),
