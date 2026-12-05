@@ -1,0 +1,52 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+<!-- Favicon: icon.svg reduced to the shapes that survive 16-32 px. Same rules as icon.svg:
+     gradients, clip paths and opacity only (no filters, masks or text) so NSImage can render it. -->
+<defs>
+  <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="300" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#1e0a45"/>
+    <stop offset="0.45" stop-color="#6a1577"/>
+    <stop offset="0.85" stop-color="#e83e62"/>
+    <stop offset="1" stop-color="#ff7a3d"/>
+  </linearGradient>
+  <linearGradient id="ground" x1="0" y1="300" x2="0" y2="512" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#2a0b3e"/>
+    <stop offset="1" stop-color="#0a041c"/>
+  </linearGradient>
+  <linearGradient id="sun" x1="0" y1="110" x2="0" y2="300" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#f6ff8a"/>
+    <stop offset="0.45" stop-color="#ffe14d"/>
+    <stop offset="1" stop-color="#ff8a3d"/>
+  </linearGradient>
+  <radialGradient id="halo" cx="256" cy="300" r="300" gradientUnits="userSpaceOnUse">
+    <stop offset="0.45" stop-color="#ff8a4d" stop-opacity="0.6"/>
+    <stop offset="1" stop-color="#ff3d7f" stop-opacity="0"/>
+  </radialGradient>
+  <clipPath id="slices">
+    <rect x="0" y="0" width="512" height="218"/>
+    <rect x="0" y="232" width="512" height="28"/>
+    <rect x="0" y="278" width="512" height="22"/>
+  </clipPath>
+  <clipPath id="skyClip"><rect width="512" height="300"/></clipPath>
+</defs>
+<g clip-path="url(#tile)">
+  <rect width="512" height="300" fill="url(#sky)"/>
+  <rect y="300" width="512" height="212" fill="url(#ground)"/>
+  <g clip-path="url(#skyClip)"><rect width="512" height="300" fill="url(#halo)"/></g>
+  <g clip-path="url(#slices)">
+    <circle cx="256" cy="300" r="188" fill="url(#sun)"/>
+    <ellipse cx="256" cy="162" rx="22" ry="17" fill="#d2a40e" opacity="0.85"/>
+    <ellipse cx="178" cy="190" rx="19" ry="17" fill="#d2a40e" opacity="0.85" transform="rotate(-30 178 190)"/>
+    <ellipse cx="334" cy="190" rx="19" ry="17" fill="#d2a40e" opacity="0.85" transform="rotate(30 334 190)"/>
+  </g>
+  <rect y="294" width="512" height="12" fill="#ffd08a" opacity="0.55"/>
+  <rect y="297" width="512" height="6" fill="#ffe6b8"/>
+  <!-- court: glow stroke + bright core -->
+  <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M 70 478 L 442 478 L 318 340 L 194 340 Z" stroke="#c4ff7d" stroke-width="34" opacity="0.22"/>
+    <path d="M 70 478 L 442 478 L 318 340 L 194 340 Z" stroke="#c4ff7d" stroke-width="13"/>
+    <path d="M 147 392 L 365 392" stroke="#ff8a6b" stroke-width="30" opacity="0.25"/>
+    <path d="M 147 392 L 365 392" stroke="#ff8a6b" stroke-width="12"/>
+  </g>
+</g>
+</svg>

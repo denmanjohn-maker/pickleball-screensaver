@@ -17,7 +17,7 @@ and runs the regression executables; pass `--engine-only`, `--camera-only`,
 focused check. Website checks exercise the appearance gallery in WebKit at
 desktop/mobile sizes and with page JavaScript disabled.
 
-`assets/icon/generate.sh` regenerates `AppIcon.icns`, the System Settings thumbnails, and `docs/icon.png` (the download-page favicon) from the SVG sources in `assets/icon/`. Edit the SVGs, not the PNGs/icns — the rasterized files are derived. macOS only (swiftc + iconutil).
+`assets/icon/generate.sh` regenerates `AppIcon.icns`, the System Settings thumbnails, `docs/icon.png` (the download-page nav logo), and the favicons (`docs/favicon.svg`, `favicon-16/32.png`, `apple-touch-icon.png`; `favicon.svg` is a simplified small-size version of `icon.svg`) from the SVG sources in `assets/icon/`. When the favicon changes, bump the `?v=` query on its `<link>` tags in `docs/index.html` so browsers drop their cached copy. Edit the SVGs, not the PNGs/icns — the rasterized files are derived. macOS only (swiftc + iconutil).
 
 `node scripts/og/render.js` regenerates `docs/og.jpg` (the 1200x630 social preview) from
 `assets/og/og.html` using the preinstalled Playwright Chromium; it serves repo files to the
