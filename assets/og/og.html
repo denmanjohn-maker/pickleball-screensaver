@@ -1,0 +1,72 @@
+<!doctype html>
+<!--
+  Source for docs/og.jpg, the 1200x630 social preview.
+  Render at a 1200x630 viewport from an http(s) origin rooted at the repository
+  (browsers refuse web fonts over file://), then save a JPEG screenshot as docs/og.jpg.
+  scripts/og/render.js does this with the preinstalled Playwright Chromium.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Barlow Condensed"; src: url("../../docs/fonts/barlow-condensed-600.woff2") format("woff2"); font-weight: 600; }
+  @font-face { font-family: "Barlow Condensed"; src: url("../../docs/fonts/barlow-condensed-700.woff2") format("woff2"); font-weight: 700; }
+  @font-face { font-family: "Inter"; src: url("../../docs/fonts/inter.woff2") format("woff2"); font-weight: 100 900; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    background:
+      radial-gradient(ellipse 60% 55% at 72% 8%, rgba(87, 208, 223, 0.16), transparent 70%),
+      radial-gradient(ellipse 45% 40% at 8% 100%, rgba(194, 24, 122, 0.14), transparent 70%),
+      radial-gradient(ellipse 40% 55% at 72% 60%, rgba(194, 24, 122, 0.2), transparent 72%),
+      #07131a;
+    color: #e8f3f6; font-family: "Inter", sans-serif; -webkit-font-smoothing: antialiased;
+    display: grid; grid-template-columns: 470px 1fr; align-items: center; gap: 30px; padding: 0 44px 0 58px;
+  }
+  .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+  .brand img { width: 56px; height: 56px; }
+  .eyebrow { font-family: "Barlow Condensed"; font-weight: 600; font-size: 21px; letter-spacing: .14em; text-transform: uppercase; color: #57d0df; }
+  h1 { font-family: "Barlow Condensed"; font-weight: 700; font-size: 82px; line-height: .98; text-transform: uppercase; letter-spacing: .005em; }
+  .sunset-text { background: linear-gradient(90deg, #ffe14d, #ff9a3d 45%, #ff3d7f); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+  .looks { margin-top: 30px; }
+  .looks p { font-size: 17px; color: #a2bcc4; margin-bottom: 12px; }
+  .looks p strong { color: #c4ff7d; font-weight: 600; }
+  .swatches { display: flex; gap: 8px; }
+  .swatches span {
+    width: 66px; height: 44px; border-radius: 9px; border: 1px solid #1f3c48;
+    background-size: 300% auto; background-position: 74% 30%;
+    box-shadow: 0 8px 18px -10px rgba(0, 0, 0, .8);
+  }
+  .monitor-screen {
+    border-radius: 14px; overflow: hidden; border: 10px solid #0b1418; outline: 1px solid #1f3c48;
+    box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .85), 0 0 0 1px rgba(255, 255, 255, .04), 0 36px 110px -36px rgba(255, 90, 100, .5);
+    aspect-ratio: 16 / 9; background: #000;
+  }
+  .monitor-screen img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .stand { width: 22%; height: 22px; margin: 0 auto; background: linear-gradient(#0f1c22, #0a1317); clip-path: polygon(12% 0, 88% 0, 100% 100%, 0 100%); }
+  .base { width: 34%; height: 7px; margin: 0 auto; border-radius: 0 0 8px 8px; background: #13232a; }
+</style>
+</head>
+<body>
+  <div>
+    <div class="brand"><img src="../../docs/icon.png" alt=""><span class="eyebrow">Screensaver for Mac</span></div>
+    <h1>A real rally.<br><span class="sunset-text">A little work<br>of art.</span></h1>
+    <div class="looks">
+      <p><strong>13 artistic looks</strong> · free &amp; open source</p>
+      <div class="swatches">
+        <span style="background-image:url(../../docs/screenshot.jpg)"></span>
+        <span style="background-image:url(../../docs/screenshot-ink-and-paper.jpg)"></span>
+        <span style="background-image:url(../../docs/screenshot-rally-painting.jpg)"></span>
+        <span style="background-image:url(../../docs/screenshot-saturday-broadcast.jpg)"></span>
+        <span style="background-image:url(../../docs/screenshot-halloween.jpg)"></span>
+        <span style="background-image:url(../../docs/screenshot-christmas.jpg)"></span>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="monitor-screen"><img src="../../docs/screenshot-classic.jpg" alt=""></div>
+    <div class="stand"></div>
+    <div class="base"></div>
+  </div>
+</body>
+</html>
