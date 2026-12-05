@@ -12,8 +12,9 @@ The left rail of widget-style cards shows current weather with a "good day to pl
 
 ## Court and game options
 
-Choose one of thirteen **Appearance** presets, and **Singles** or **Doubles**, in
-**Options…**. Existing Classic and Black Light selections are preserved.
+Choose one of thirteen **Appearance** presets, or rotate a selected subset at a
+chosen interval, in **Options…**. Existing Classic and Black Light selections are
+preserved.
 
 | Appearance | Look |
 |---|---|
@@ -24,14 +25,15 @@ Choose one of thirteen **Appearance** presets, and **Singles** or **Doubles**, i
 | Rally Painting | Team-colored brushstrokes build up on a dark court across rallies, then gently dissolve when a game ends. Older strokes fade out during long games to keep the artwork bounded. |
 | Sun-Faded Rec League | A nostalgic community court in weathered olive, faded teal, and warm cream, with subtle sun-worn grain. |
 | Saturday Broadcast | Saturated teal and navy, golden court lines, broadcast-style accents, and a faint CRT scanline finish. |
-| Picture Reveal | A random photo hides under a silver court. The ball's path erases the cover in stripes, revealing more of the picture as the game goes on; each finished game shows the whole photo, then a new one starts covered. Photos come from [Lorem Picsum](https://picsum.photos) (no API key); a built-in image is used offline. |
+| Picture Reveal | A selected photo hides under a silver court. The ball's path erases the cover in stripes, revealing more of the picture as the game goes on; each finished game shows the whole photo, then a new one starts covered. Use a Photos library album, a security-scoped local folder, or random [Lorem Picsum](https://picsum.photos) photos; a built-in image is used offline. |
 | Love Match | Valentine's Day: a rose court with heart decals, a hot-pink heart-shaped ball, heart bursts on bounces, hearts floating up the sky, and a scoreboard that calls zero "LOVE". |
 | Haunted Court | Halloween: glowing orange lines on a moonlit court, cobwebbed corners, a jack-o'-lantern ball, slime splats, tiny ghosts off every paddle, a dangling spider, bats, and green fog. |
 | Candy Cane Classic | Christmas: evergreen and crimson court with candy-cane lines, twinkling string lights on a tinsel net, a glass-ornament ball, snowflake bounces, and falling snow. |
 | Star-Spangled Smash | 4th of July: a flag-styled court (striped kitchen, starry service boxes), bunting, a red-white-and-blue comet ball, spark bursts, and fireworks, with a big one after every rally. |
 | Holiday Auto | Wears Love Match all February, Star-Spangled Smash all July, Haunted Court all October, Candy Cane Classic all December, and Classic the rest of the year. Switches over on its own at the start of the month. |
 
-These are mutually exclusive presets, not stacked effects. All use the same
+These are mutually exclusive presets, not stacked effects. Rotation can sequence
+any selected set, including Holiday Auto. All use the same
 game mechanics and physics. Team A uses cyan paddles; Team B uses coral, or pink
 in Black Light, with deeper ink shades on paper. Those identities stay fixed
 on the scoreboard as the camera rotates.
@@ -42,6 +44,14 @@ spins and ambient wallpaper effects regardless of this choice.
 High lobs gently ease the camera back when necessary to keep the ball visible;
 Reduce motion uses fixed framing with extra headroom instead.
 
+**Rally style** chooses one of four named match personalities without changing
+the rules:
+
+- **Casual** keeps the balanced original rally distribution.
+- **Dink Battle** favors longer, patient, cross-court kitchen exchanges.
+- **Fast Hands** escalates dinks into speed-ups and hands battles sooner.
+- **Power Game** favors third-shot drives, attacks, and decisive points.
+
 Doubles favors kitchen exchanges and hands battles; singles favors passing
 shots, deeper recovery, and selective approaches. Serving follows service-court
 rules and side-out scoring, and players must let the serve and return bounce.
@@ -51,6 +61,9 @@ position outside the kitchen before volleying.
 ## Weather
 
 Weather comes from the free [Open-Meteo](https://open-meteo.com) API — no API key needed. In the screensaver's **Options…** sheet, check **Show weather**, type a city, click **Look Up**, and pick °F or °C. The forecast refreshes every 30 minutes while the screensaver runs.
+When weather is enabled, subtle background ambience follows the current
+conditions and location-local daylight; without weather, the background still
+uses the Mac's local time of day.
 
 ## Nearby tournaments
 

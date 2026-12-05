@@ -33,6 +33,23 @@ for preset in AppearancePreset.allCases {
     check(ThemeSettings.load(from: defaults).appearance == preset, "Appearance did not persist: \(preset)")
     check(Theme.named(preset.rawValue).backgroundBase == preset.theme.backgroundBase, "Theme resolution differs")
 }
+var rotatingSettings = ThemeSettings(theme: "blacklight")
+rotatingSettings.rotationEnabled = true
+rotatingSettings.rotationMinutes = 5
+rotatingSettings.rotationPresets = [.blacklight, .inkPaper, .holidayAuto, .blacklight]
+rotatingSettings.save(to: defaults)
+let loadedRotation = ThemeSettings.load(from: defaults)
+check(loadedRotation.appearance == .blacklight, "Rotation changed the legacy appearance key")
+check(loadedRotation.rotationEnabled, "Appearance rotation preference did not persist")
+check(loadedRotation.safeRotationMinutes == 5, "Appearance rotation interval did not persist")
+check(loadedRotation.rotationPresets == [.blacklight, .inkPaper, .holidayAuto],
+      "Rotation presets were not deduplicated")
+var schedule = AppearanceRotationSchedule(
+    presets: [.classic, .blacklight, .holidayAuto], interval: 60, startingAt: 100, initial: .classic
+)!
+check(schedule.advanceIfNeeded(at: 159) == nil, "Appearance changed before the interval")
+check(schedule.advanceIfNeeded(at: 160) == .blacklight, "Appearance did not change at the boundary")
+check(schedule.advanceIfNeeded(at: 281) == .classic, "Rotation did not skip elapsed intervals and wrap")
 defaults.removePersistentDomain(forName: suite)
 check(AppearancePreset.allCases.map(\.title) ==
       ["Classic", "Black Light", "Living Court", "Ink-and-paper", "Rally Painting",
@@ -78,6 +95,22 @@ var tokyo = utc
 tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
 check(AppearancePreset.holidayAuto.resolved(on: day(2026, 11, 30, 20), calendar: tokyo) == .christmas,
       "Holiday Auto ignored the local time zone")
+
+let atmosphereNoon = AtmosphereState(
+    weatherCode: 0, isDay: true, localMinute: 720, sunriseMinute: 390, sunsetMinute: 1170,
+    calendar: utc, date: day(2026, 3, 1)
+)
+check(atmosphereNoon.period == .day && atmosphereNoon.condition == .clear, "Clear daytime ambience mapped incorrectly")
+let atmosphereDawn = AtmosphereState(
+    weatherCode: 63, isDay: true, localMinute: 420, sunriseMinute: 420, sunsetMinute: 1140,
+    calendar: utc, date: day(2026, 3, 1)
+)
+check(atmosphereDawn.period == .dawn && atmosphereDawn.condition == .rain, "Dawn rain ambience mapped incorrectly")
+let atmosphereDusk = AtmosphereState(
+    weatherCode: 75, isDay: true, localMinute: 1150, sunriseMinute: 420, sunsetMinute: 1140,
+    calendar: utc, date: day(2026, 3, 1)
+)
+check(atmosphereDusk.period == .dusk && atmosphereDusk.condition == .snow, "Dusk snow ambience mapped incorrectly")
 
 // Holiday effects: bounded, deduplicated, resettable, and draw without mutating
 let festive = HolidayEffects()
@@ -246,6 +279,12 @@ let controls = descendants(content)
 let popup = controls.compactMap { $0 as? NSPopUpButton }
     .first { $0.itemTitles == AppearancePreset.allCases.map(\.title) }
 check(popup != nil, "Appearance menu missing choices")
+check(controls.compactMap { $0 as? NSPopUpButton }.contains {
+    $0.itemTitles == MatchProfile.allCases.map(\.title)
+}, "Rally profile menu missing choices")
+check(controls.compactMap { $0 as? NSPopUpButton }.contains {
+    $0.itemTitles == PictureSource.allCases.map(\.title)
+}, "Picture source menu missing choices")
 let saved = ThemeSettings.load().theme
 for preset in AppearancePreset.allCases {
     popup?.selectItem(withTitle: preset.title)
@@ -297,6 +336,14 @@ for n in 0..<600 {
 }
 check(comparedImpact, "Living Court visual comparison did not reach an impact")
 
+let clearView = artView(.classic)
+clearView.setPreviewWeather(code: 0, isDay: true, localMinute: 720)
+clearView.step(now: 90, dt: 1 / 60)
+let rainView = artView(.classic)
+rainView.setPreviewWeather(code: 63, isDay: true, localMinute: 720)
+rainView.step(now: 90, dt: 1 / 60)
+check(render(clearView) != render(rainView), "Weather ambience has no visible effect")
+
 let autoView = artView(.holidayAuto)
 check(autoView.selectedPreset == .holidayAuto && autoView.appearancePreset == .halloween,
       "Holiday Auto did not resolve October to Haunted Court")
@@ -322,6 +369,24 @@ func solidImage(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGImage {
     return ctx.makeImage()!
 }
 let red = solidImage(1, 0, 0), blue = solidImage(0, 0, 1)
+let photoFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try? FileManager.default.createDirectory(at: photoFolder, withIntermediateDirectories: true)
+let localPhoto = photoFolder.appendingPathComponent("personal.png")
+let personalData = NSBitmapImageRep(cgImage: red).representation(using: .png, properties: [:])
+try? personalData?.write(to: localPhoto)
+if let bookmark = try? photoFolder.bookmarkData(options: .withSecurityScope, relativeTo: nil),
+   let folderProvider = FolderPictureProvider(bookmark: bookmark) {
+    var waits = 0
+    while folderProvider.ready == nil && waits < 40 {
+        folderProvider.updateIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        waits += 1
+    }
+    check(folderProvider.ready != nil, "Security-scoped folder did not provide its local photo")
+} else {
+    check(false, "Security-scoped folder could not be initialized")
+}
+try? FileManager.default.removeItem(at: photoFolder)
 
 let reveal = PictureReveal()
 reveal.offer(red, isFallback: true)

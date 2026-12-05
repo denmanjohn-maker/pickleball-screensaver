@@ -1,5 +1,6 @@
 import ScreenSaver
 import AppKit
+import Photos
 
 // MARK: - Types
 
@@ -73,15 +74,27 @@ class PickleballScreensaverView: ScreenSaverView {
     private(set) var selectedPreset: AppearancePreset = .classic
     /// The appearance actually drawn.
     private(set) var appearancePreset: AppearancePreset = .classic
+    private var appearanceRotation: AppearanceRotationSchedule?
     private let art = ArtEffects()
     private let holiday = HolidayEffects()
     private var artFrameNumber = 0
 
     // Picture Reveal: hidden photo uncovered by the ball's ground track
     private let reveal = PictureReveal()
-    private var pictureProvider: PictureProvider?
+    private var pictureProvider: PictureProviding?
+    private var pictureSettings = PictureSettings.load()
     /// Harness override for the bundled stand-in photo (no network in previews).
     var previewPicture: CGImage?
+    private var previewWeatherCode: Int?
+    private var previewWeatherIsDay: Bool?
+    private var previewWeatherMinute: Int?
+    private var atmosphereTime: CGFloat = 0
+
+    func setPreviewWeather(code: Int?, isDay: Bool?, localMinute: Int?) {
+        previewWeatherCode = code
+        previewWeatherIsDay = isDay
+        previewWeatherMinute = localMinute
+    }
 
     // Every drawing color comes from the active appearance's palette.
     private var theme: Theme = .classic
@@ -89,6 +102,43 @@ class PickleballScreensaverView: ScreenSaverView {
     func applyAppearance(_ preset: AppearancePreset) {
         selectedPreset = preset
         resolveAppearance()
+    }
+
+    func applyThemeSettings(_ settings: ThemeSettings, now: TimeInterval) {
+        if settings.rotationEnabled,
+           let schedule = AppearanceRotationSchedule(
+               presets: settings.rotationPresets,
+               interval: TimeInterval(settings.safeRotationMinutes * 60),
+               startingAt: now,
+               initial: settings.appearance
+           ) {
+            appearanceRotation = schedule
+            applyAppearance(schedule.current)
+        } else {
+            appearanceRotation = nil
+            applyAppearance(settings.appearance)
+        }
+    }
+
+    func setMatchProfile(_ profile: MatchProfile) {
+        profile.apply(to: engine)
+    }
+
+    func setAppearanceRotation(_ presets: [AppearancePreset], intervalMinutes: Int,
+                               startingAt now: TimeInterval) {
+        appearanceRotation = AppearanceRotationSchedule(
+            presets: presets,
+            interval: TimeInterval(max(1, intervalMinutes) * 60),
+            startingAt: now,
+            initial: appearancePreset
+        )
+        if let current = appearanceRotation?.current {
+            applyAppearance(current)
+        }
+    }
+
+    func clearAppearanceRotation() {
+        appearanceRotation = nil
     }
 
     /// Re-resolves Holiday Auto against today's month (the preview clock when set).
@@ -102,7 +152,7 @@ class PickleballScreensaverView: ScreenSaverView {
         reveal.reset()
         holiday.reset()
         // Photos are downloaded only by the full-screen saver, never previews.
-        pictureProvider = preset == .pictureReveal && !isPreview ? PictureProvider() : nil
+        rebuildPictureProvider()
         ghosts.removeAll()
         bgScaledCache = nil       // wallpaper participation differs per theme
         tintedPaddleCache.removeAll()
@@ -197,9 +247,12 @@ class PickleballScreensaverView: ScreenSaverView {
     private func setup() {
         animationTimeInterval = 1.0 / 60.0
         wantsLayer = true
-        applyAppearance(ThemeSettings.load().appearance)
+        let themeSettings = ThemeSettings.load()
+        applyThemeSettings(themeSettings, now: Date().timeIntervalSinceReferenceDate)
         courtMotion = MotionSettings.load().courtMotion
-        engine.setFormat(GameFormat(rawValue: MatchSettings.load().format) ?? .doubles)
+        let matchSettings = MatchSettings.load()
+        engine.setFormat(GameFormat(rawValue: matchSettings.format) ?? .doubles)
+        matchSettings.matchProfile.apply(to: engine)
         let drillSettings = DrillSettings.load()
         drillEnabled = drillSettings.drillEnabled
         drillLevel = drillSettings.drillLevel
@@ -212,6 +265,29 @@ class PickleballScreensaverView: ScreenSaverView {
             let tournamentSettings = TournamentSettings.load()
             if tournamentSettings.enabled && weatherSettings.hasLocation {
                 tournamentProvider = TournamentProvider(settings: tournamentSettings, weatherSettings: weatherSettings)
+            }
+        }
+
+    }
+
+    private func rebuildPictureProvider() {
+        guard appearancePreset == .pictureReveal, !isPreview else {
+            pictureProvider = nil
+            return
+        }
+        switch pictureSettings.pictureSource {
+        case .online:
+            pictureProvider = PictureProvider()
+        case .photos:
+            let authorization = PictureAuthorizationState(
+                status: PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            )
+            pictureProvider = authorization == .ready || authorization == .limited
+                ? PhotosPictureProvider(albumIdentifier: pictureSettings.photosAlbumIdentifier)
+                : nil
+        case .folder:
+            pictureProvider = pictureSettings.folderBookmark.flatMap {
+                FolderPictureProvider(bookmark: $0)
             }
         }
     }
@@ -334,7 +410,11 @@ class PickleballScreensaverView: ScreenSaverView {
     // One frame of simulation, split from animateOneFrame so the offscreen
     // preview harness (scripts/preview) can drive a synthetic clock
     func step(now: TimeInterval, dt: CGFloat) {
+        if let next = appearanceRotation?.advanceIfNeeded(at: now) {
+            applyAppearance(next)
+        }
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        atmosphereTime += dt
         if ambientEnabled && !reduceMotion { updateGhosts(dt: dt) }
         else { ghosts.removeAll() }
 
@@ -615,29 +695,48 @@ class PickleballScreensaverView: ScreenSaverView {
         ctx.fill(rect)
         if appearancePreset == .inkPaper {
             ArtTextures.drawPaper(ctx, in: bounds)
-            return
-        }
-        if theme.usesBackgroundImage, let img = scaledBackground() {
+        } else if theme.usesBackgroundImage, let img = scaledBackground() {
             ctx.saveGState()
             ctx.setAlpha(0.48)
             ctx.draw(img, in: bounds)
             ctx.restoreGState()
-            return
+        } else {
+            // Radial wash: the fallback when the wallpaper asset is missing, and
+            // the intended look for themes that skip the wallpaper entirely
+            let colors = [theme.backgroundGlowInner, theme.backgroundGlowOuter] as CFArray
+            let locs: [CGFloat] = [0, 1]
+            if let sp = CGColorSpace(name: CGColorSpace.sRGB),
+               let gr = CGGradient(colorsSpace: sp, colors: colors, locations: locs) {
+                ctx.drawRadialGradient(gr,
+                    startCenter: CGPoint(x: rect.midX, y: rect.height * 0.60), startRadius: 0,
+                    endCenter:   CGPoint(x: rect.midX, y: rect.height * 0.60),
+                    endRadius: max(rect.width, rect.height) * 0.7, options: [])
+            }
+            if let h = appearancePreset.holiday {
+                holiday.drawSky(ctx, holiday: h, bounds: rect)
+            }
         }
-        // Radial wash: the fallback when the wallpaper asset is missing, and
-        // the intended look for themes that skip the wallpaper entirely
-        let colors = [theme.backgroundGlowInner, theme.backgroundGlowOuter] as CFArray
-        let locs: [CGFloat] = [0, 1]
-        if let sp = CGColorSpace(name: CGColorSpace.sRGB),
-           let gr = CGGradient(colorsSpace: sp, colors: colors, locations: locs) {
-            ctx.drawRadialGradient(gr,
-                startCenter: CGPoint(x: rect.midX, y: rect.height * 0.60), startRadius: 0,
-                endCenter:   CGPoint(x: rect.midX, y: rect.height * 0.60),
-                endRadius: max(rect.width, rect.height) * 0.7, options: [])
-        }
-        if let h = appearancePreset.holiday {
-            holiday.drawSky(ctx, holiday: h, bounds: rect)
-        }
+        currentAtmosphere().draw(
+            in: ctx,
+            rect: rect,
+            time: atmosphereTime,
+            animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
+    }
+
+    private func currentAtmosphere() -> AtmosphereState {
+        let calendar = previewDate == nil ? Calendar.current : Self.previewCalendar
+        let date = previewDate ?? Date()
+        let snapshot = weatherProvider?.snapshot
+        return AtmosphereState(
+            weatherCode: previewWeatherCode ?? snapshot?.weatherCode,
+            isDay: previewWeatherIsDay ?? snapshot?.isDay,
+            localMinute: previewWeatherMinute ?? snapshot?.localMinute,
+            sunriseMinute: snapshot?.sunriseMinute,
+            sunsetMinute: snapshot?.sunsetMinute,
+            calendar: calendar,
+            date: date
+        )
     }
 
     private func scaledBackground() -> CGImage? {
@@ -1675,7 +1774,18 @@ class PickleballScreensaverView: ScreenSaverView {
     // MARK: - ScreenSaverView
 
     private lazy var configureController = ConfigureSheetController(onAppearanceChanged: { [weak self] preset in
-        self?.applyAppearance(preset)
+        guard let self else { return }
+        self.applyThemeSettings(ThemeSettings.load(),
+                                now: Date().timeIntervalSinceReferenceDate)
+        if !ThemeSettings.load().rotationEnabled {
+            self.applyAppearance(preset)
+        }
+        self.courtMotion = MotionSettings.load().courtMotion
+        let matchSettings = MatchSettings.load()
+        self.engine.setFormat(GameFormat(rawValue: matchSettings.format) ?? .doubles)
+        matchSettings.matchProfile.apply(to: self.engine)
+        self.pictureSettings = PictureSettings.load()
+        self.rebuildPictureProvider()
     })
 
     override var hasConfigureSheet: Bool { true }

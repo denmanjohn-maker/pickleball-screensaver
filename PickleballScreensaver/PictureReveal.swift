@@ -1,6 +1,7 @@
 import AppKit
 import CoreImage
 import ImageIO
+import Photos
 
 /// Picture Reveal: a photo hidden under the court surface. The ball's ground
 /// track erases the cover in soft stripes during live play; each finished game
@@ -282,7 +283,12 @@ final class PictureReveal {
 
 // MARK: - Random photos from picsum.photos (no API key)
 
-final class PictureProvider {
+protocol PictureProviding: AnyObject {
+    func takeNext() -> CGImage?
+    func updateIfNeeded()
+}
+
+final class PictureProvider: PictureProviding {
     static let maxBytes = 8 * 1024 * 1024
     private(set) var ready: CGImage?
     private var nextFetch: TimeInterval = 0
@@ -331,5 +337,109 @@ final class PictureProvider {
                 }
             }
         }.resume()
+    }
+}
+
+final class PhotosPictureProvider: PictureProviding {
+    static let maxPixelSize = 2048
+
+    private(set) var ready: CGImage?
+    private(set) var statusMessage: String
+    private var identifiers: [String]
+    private var nextIndex = 0
+    private var inFlight = false
+    private let imageManager = PHImageManager.default()
+    private let decodeQueue = DispatchQueue(label: "com.pickleball.screensaver.photos", qos: .utility)
+
+    init?(albumIdentifier: String) {
+        let result = PHAssetCollection.fetchAssetCollections(
+            withLocalIdentifiers: [albumIdentifier], options: nil
+        )
+        guard let album = result.firstObject else {
+            statusMessage = "The selected Photos album is no longer available."
+            identifiers = []
+            return nil
+        }
+
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let assets = PHAsset.fetchAssets(in: album, options: options)
+        identifiers = (0..<assets.count).compactMap { index in
+            let asset = assets.object(at: index)
+            return asset.mediaType == .image ? asset.localIdentifier : nil
+        }
+        identifiers.shuffle()
+        statusMessage = identifiers.isEmpty
+            ? "The selected Photos album has no still images."
+            : "\(identifiers.count) Photos library image\(identifiers.count == 1 ? "" : "s") ready."
+    }
+
+    func takeNext() -> CGImage? {
+        defer { ready = nil }
+        return ready
+    }
+
+    func updateIfNeeded() {
+        guard ready == nil, !inFlight, !identifiers.isEmpty else { return }
+        inFlight = true
+        let identifier = identifiers[nextIndex]
+        nextIndex = (nextIndex + 1) % identifiers.count
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil)
+        guard let asset = assets.firstObject else {
+            identifiers.removeAll { $0 == identifier }
+            nextIndex %= max(1, identifiers.count)
+            inFlight = false
+            statusMessage = "A selected photo was removed from the Photos library."
+            return
+        }
+
+        let options = PHImageRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.isSynchronous = false
+        options.resizeMode = .fast
+        options.deliveryMode = .highQualityFormat
+        imageManager.requestImageDataAndOrientation(for: asset, options: options) {
+            [weak self] data, _, _, info in
+            guard let self else { return }
+            if let info, (info[PHImageCancelledKey] as? NSNumber)?.boolValue == true {
+                DispatchQueue.main.async {
+                    self.inFlight = false
+                    self.statusMessage = "A Photos image request was canceled."
+                }
+                return
+            }
+            guard let data else {
+                DispatchQueue.main.async {
+                    self.inFlight = false
+                    self.statusMessage = "A selected photo could not be read."
+                }
+                return
+            }
+            self.decodeQueue.async {
+                let image = Self.decode(data)
+                DispatchQueue.main.async {
+                    self.inFlight = false
+                    if let image {
+                        self.ready = image
+                    } else {
+                        self.statusMessage = "A selected photo could not be decoded."
+                    }
+                }
+
+            }
+        }
+    }
+
+    private static func decode(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(
+            source, 0,
+            [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                kCGImageSourceShouldCacheImmediately: true,
+            ] as CFDictionary
+        )
     }
 }

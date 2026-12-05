@@ -21,6 +21,8 @@ expect_invalid "duration must contain" 0.1 90 --fps=4 --frame=0
 expect_invalid "duration must contain" 1e308 90 --fps=4 --frame=0
 expect_invalid "unknown --appearance" 1 90 --appearance=invalid
 expect_invalid "bad --date" 1 90 --date=yesterday
+expect_invalid "unknown --profile" 1 90 --profile=invalid
+expect_invalid "--local-time must be HH:MM" 1 90 --weather=61 --local-time=25:00
 
 flags=(--fps=4 --sample-every=1 --seed=42 --classic --doubles --motion=still --size=320x180)
 "$preview" "$work/first" 0.375 0 "${flags[@]}" --frame=0
@@ -43,6 +45,11 @@ for profile in buddhist japanese; do
     exit 1
   fi
 done
+"$preview" "$work/profile" 30 0 "${flags[@]}" --profile=fast-hands --sim-only --stats >"$work/profile.log"
+grep -Fq "rally " "$work/profile.log"
+"$preview" "$work/rotation" 2 0 "${flags[@]}" --rotation=classic,blacklight \
+  --rotation-minutes=1 --sim-only
+"$preview" "$work/weather" 0.25 0 "${flags[@]}" --weather=61 --local-time=07:00 --frame=0
 holidays=(valentines halloween christmas fourth-of-july)
 for appearance in classic blacklight living-court ink-and-paper rally-painting sun-faded-rec-league saturday-broadcast picture-reveal "${holidays[@]}"; do
   "$preview" "$work/$appearance" 8 55 --seed=42 --appearance="$appearance" \

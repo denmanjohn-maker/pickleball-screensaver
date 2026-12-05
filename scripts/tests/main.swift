@@ -188,6 +188,19 @@ if !CommandLine.arguments.contains("--camera-only") {
         }
     }
 
+    let casual = run(format: .doubles, seed: 77, seconds: 1800) { MatchProfile.casual.apply(to: $0) }
+    let dinks = run(format: .doubles, seed: 77, seconds: 1800) { MatchProfile.dinkBattle.apply(to: $0) }
+    let hands = run(format: .doubles, seed: 77, seconds: 1800) { MatchProfile.fastHands.apply(to: $0) }
+    let power = run(format: .doubles, seed: 77, seconds: 1800) { MatchProfile.powerGame.apply(to: $0) }
+    check(dinks.dinks > casual.dinks, "Dink Battle did not increase kitchen exchanges")
+    check(hands.types[.speedup, default: 0] > casual.types[.speedup, default: 0],
+          "Fast Hands did not increase speed-ups")
+    check(power.types[.thirdDrive, default: 0] > power.types[.thirdDrop, default: 0],
+          "Power Game did not favor third-shot drives")
+    for profile in MatchProfile.allCases {
+        check(!profile.title.isEmpty && !profile.summary.isEmpty, "\(profile) has incomplete UI copy")
+    }
+
 }
 
 if !CommandLine.arguments.contains("--engine-only") {
