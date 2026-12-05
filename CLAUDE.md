@@ -19,6 +19,10 @@ desktop/mobile sizes and with page JavaScript disabled.
 
 `assets/icon/generate.sh` regenerates `AppIcon.icns`, the System Settings thumbnails, and `docs/icon.png` (the download-page favicon) from the SVG sources in `assets/icon/`. Edit the SVGs, not the PNGs/icns — the rasterized files are derived. macOS only (swiftc + iconutil).
 
+`node scripts/og/render.js` regenerates `docs/og.jpg` (the 1200x630 social preview) from
+`assets/og/og.html` using the preinstalled Playwright Chromium; it serves repo files to the
+page through a Playwright route, so no web server is needed. Edit the HTML, not the JPEG.
+
 ## Preview harness
 
 `scripts/preview/main.swift` renders the screensaver offscreen to numbered PNGs so animation changes can be reviewed without installing the saver. Build and run from the repo root (asset loading falls back to CWD-relative paths):
