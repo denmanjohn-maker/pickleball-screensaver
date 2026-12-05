@@ -48,6 +48,7 @@ $(BUILD_DIR)/%/PickleballScreensaver: $(SOURCES)
 		-sdk "$(SDK)" \
 		-target "$*-apple-macos14.0" \
 		-framework Cocoa \
+		-framework Photos \
 		-framework ScreenSaver \
 		-module-name PickleballScreensaver \
 		$(SOURCES) \

@@ -15,9 +15,12 @@
 //   --stats        print per-shot log lines and end-of-run aggregates
 //   --sim-only     run the simulation without rendering (fast; for distributions)
 //   --singles / --doubles        force the game format
+//   --profile=casual|dink-battle|fast-hands|power-game
 //   --appearance=NAME  classic|blacklight|living-court|ink-and-paper|rally-painting|sun-faded-rec-league|saturday-broadcast|picture-reveal|
 //                      valentines|halloween|christmas|fourth-of-july|holiday-auto
+//   --rotation=classic,blacklight  rotate selected appearances; --rotation-minutes=N
 //   --date=YYYY-MM-DD  synthetic calendar date (UTC) for the clock, daily drill and Holiday Auto
+//   --weather=CODE [--day|--night] [--local-time=HH:MM]  synthetic ambience
 //   --blacklight / --classic     legacy appearance overrides
 //   --picture=PATH image hidden under the Picture Reveal court (default: bundled background.png)
 //   --force-drop / --force-drive every third shot is a drop / drive
@@ -85,6 +88,10 @@ guard let view = PickleballScreensaverView(frame: NSRect(x: 0, y: 0, width: widt
                                            isPreview: true) else {
     fatalError("failed to create PickleballScreensaverView")
 }
+if let value = flagValue("profile") {
+    guard let profile = MatchProfile(rawValue: value) else { usageError("unknown --profile=\(value)") }
+    view.setMatchProfile(profile)
+}
 if args.contains("--force-drop")  { view.thirdDriveFrac = 0.0 }
 if args.contains("--force-drive") { view.thirdDriveFrac = 1.0 }
 if args.contains("--clean")       { view.endingErrorFrac = 0.0 }
@@ -94,11 +101,27 @@ if args.contains("--lefty")         { view.leftyProb = 1.0 }
 if args.contains("--force-speedup") { view.speedupProbPerDink = 1.0 }
 if args.contains("--force-lob")     { view.lobProb = 1.0 }
 if args.contains("--no-runaround")  { view.runAroundProb = 0.0 }
-if args.contains("--blacklight")    { view.applyAppearance(.blacklight) }
-if args.contains("--classic")       { view.applyAppearance(.classic) }
+if args.contains("--blacklight") {
+    view.applyAppearance(.blacklight)
+    view.clearAppearanceRotation()
+}
+if args.contains("--classic") {
+    view.applyAppearance(.classic)
+    view.clearAppearanceRotation()
+}
 if let value = flagValue("appearance") {
     guard let preset = AppearancePreset(rawValue: value) else { usageError("unknown --appearance=\(value)") }
     view.applyAppearance(preset)
+    view.clearAppearanceRotation()
+}
+if let value = flagValue("rotation") {
+    let presets = value.split(separator: ",").map(String.init).compactMap(AppearancePreset.init(rawValue:))
+    guard !presets.isEmpty, presets.count == value.split(separator: ",").count else {
+        usageError("unknown appearance in --rotation=\(value)")
+    }
+    let minutes = flagValue("rotation-minutes").flatMap(Int.init) ?? 1
+    guard minutes > 0 else { usageError("--rotation-minutes must be positive") }
+    view.setAppearanceRotation(presets, intervalMinutes: minutes, startingAt: startClock)
 }
 // The synthetic date: seeded runs default to a fixed day so screenshots repeat
 var dateBase: TimeInterval?
@@ -124,6 +147,20 @@ if let value = flagValue("motion") {
 if let value = flagValue("yaw") {
     guard let yaw = Double(value), yaw.isFinite else { fatalError("bad --yaw=\(value)") }
     view.previewYaw = CGFloat(yaw) * .pi / 180
+}
+if let value = flagValue("weather") {
+    guard let code = Int(value) else { usageError("bad --weather=\(value)") }
+    var minute: Int?
+    if let time = flagValue("local-time") {
+        let parts = time.split(separator: ":")
+        guard parts.count == 2, let hour = Int(parts[0]), let mins = Int(parts[1]),
+              (0..<24).contains(hour), (0..<60).contains(mins) else {
+            usageError("--local-time must be HH:MM")
+        }
+        minute = hour * 60 + mins
+    }
+    let isDay = args.contains("--day") ? true : args.contains("--night") ? false : nil
+    view.setPreviewWeather(code: code, isDay: isDay, localMinute: minute)
 }
 
 // Aggregates accumulated from the engine's stats lines
