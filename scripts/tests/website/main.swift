@@ -76,7 +76,9 @@ final class WebsiteCheck: NSObject, WKNavigationDelegate {
                         firstDotCurrent: document.querySelector(".slide-dot")?.getAttribute("aria-current") === "true",
                     };
                     // Stop automatic rotation so the slow checks below cannot race a correct advance.
-                    if (!noScript) document.querySelector(".slide-pause").click();
+                    // It may already be paused (Reduce motion starts it paused), so only click when it is playing.
+                    const heroPause = document.querySelector(".slide-pause");
+                    if (!noScript && heroPause.getAttribute("aria-pressed") !== "true") heroPause.click();
                     assert(document.documentElement.scrollWidth <= window.innerWidth, "Horizontal overflow");
                     const pageText = document.documentElement.outerHTML.toLowerCase();
                     assert(!pageText.includes("windows") && !pageText.includes(".msi"), "Page still mentions Windows");
@@ -152,9 +154,11 @@ final class WebsiteCheck: NSObject, WKNavigationDelegate {
                         assert(document.querySelector(".hero-theme").textContent === "Ink-and-paper", "Hero caption not updated");
                         assert(pause.getAttribute("aria-pressed") === "true", "Pause button did not pause");
                         pause.click();
-                        assert(pause.getAttribute("aria-pressed") === "false" &&
-                               !heroControls.classList.contains("slideshow-paused"),
-                               "Play did not resume rotation (pointer focus must not keep it paused)");
+                        assert(pause.getAttribute("aria-pressed") === "false", "Play button did not resume");
+                        if (!document.hidden) {
+                            assert(!heroControls.classList.contains("slideshow-paused"),
+                                   "Play did not resume rotation (pointer focus must not keep it paused)");
+                        }
                         dots[0].click();
                         assert(document.documentElement.scrollWidth <= innerWidth, "Slideshow creates horizontal overflow");
                     }
