@@ -1,5 +1,4 @@
 import AppKit
-import Photos
 import ScreenSaver
 
 // MARK: - Configure sheet
@@ -39,8 +38,7 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
     private let profileHintLabel = NSTextField(wrappingLabelWithString: "")
     private let motionPopup = NSPopUpButton()
     private let pictureSourcePopup = NSPopUpButton()
-    private let photosAlbumPopup = NSPopUpButton()
-    private let photosAuthorizeButton = NSButton(title: "Authorize Photos…", target: nil, action: nil)
+    private let photosOpenHelperButton = NSButton(title: "Open Pickleball Photos", target: nil, action: nil)
     private let folderChooseButton = NSButton(title: "Choose Folder…", target: nil, action: nil)
     private let photosStatusLabel = NSTextField(wrappingLabelWithString: "")
     private let weatherCheck = NSButton(checkboxWithTitle: "Show weather", target: nil, action: nil)
@@ -68,7 +66,8 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
     private static let formatChoices = ["doubles", "singles"]
     private static let formatTitles = ["Doubles", "Singles"]
     private static let profiles = MatchProfile.allCases
-    private static let pictureSources = PictureSource.allCases
+    /// Rebuilt on each refresh: Photos albums appear only while the helper is installed.
+    private var pictureSources = PictureSource.available(helperInstalled: PhotosBridge.isHelperInstalled())
     private static let motionChoices: [CourtMotion] = [.slow, .standard, .still]
     private static let motionTitles = ["Slow spin (12 seconds)", "Original spin (6 seconds)", "No spin"]
 
@@ -96,7 +95,14 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         formatPopup.selectItem(at: Self.formatChoices.firstIndex(of: matchSettings.format) ?? 0)
         profilePopup.selectItem(at: Self.profiles.firstIndex(of: matchSettings.matchProfile) ?? 0)
         profileHintLabel.stringValue = matchSettings.matchProfile.summary
-        pictureSourcePopup.selectItem(at: Self.pictureSources.firstIndex(of: pictureSettings.pictureSource) ?? 0)
+        pictureSources = PictureSource.available(helperInstalled: PhotosBridge.isHelperInstalled())
+        pictureSourcePopup.removeAllItems()
+        pictureSourcePopup.addItems(withTitles: pictureSources.map(\.title))
+        // A saved Photos choice without the helper shows (and plays) as online photos.
+        pictureSourcePopup.selectItem(
+            at: pictureSources.firstIndex(of: pictureSettings.pictureSource)
+                ?? pictureSources.firstIndex(of: .online) ?? 0
+        )
         motionPopup.selectItem(at: Self.motionChoices.firstIndex(of: motionSettings.courtMotion) ?? 0)
         weatherCheck.state = weatherSettings.enabled ? .on : .off
         cityField.stringValue = weatherSettings.locationName
@@ -138,11 +144,11 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         profileHintLabel.textColor = .secondaryLabelColor
         profileHintLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         motionPopup.addItems(withTitles: Self.motionTitles)
-        pictureSourcePopup.addItems(withTitles: Self.pictureSources.map(\.title))
+        pictureSourcePopup.addItems(withTitles: pictureSources.map(\.title))
         pictureSourcePopup.target = self
         pictureSourcePopup.action = #selector(pictureSourceChanged(_:))
-        photosAuthorizeButton.target = self
-        photosAuthorizeButton.action = #selector(authorizePhotos(_:))
+        photosOpenHelperButton.target = self
+        photosOpenHelperButton.action = #selector(openPhotosHelper(_:))
         folderChooseButton.target = self
         folderChooseButton.action = #selector(choosePictureFolder(_:))
         photosStatusLabel.textColor = .secondaryLabelColor
@@ -207,7 +213,7 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
             indent(profileHintLabel),
             indent(hstack([NSTextField(labelWithString: "Court motion:"), motionPopup])),
             indent(hstack([NSTextField(labelWithString: "Picture Reveal:"), pictureSourcePopup])),
-            indent(hstack([photosAlbumPopup, photosAuthorizeButton])),
+            indent(photosOpenHelperButton),
             indent(folderChooseButton),
             indent(photosStatusLabel),
             extrasHeader,
@@ -319,10 +325,11 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         drillLevelPopup.isEnabled = drillCheck.state == .on
         tournamentsCheck.isEnabled = weatherOn
         tournamentsWindowPopup.isEnabled = weatherOn && tournamentsCheck.state == .on
-        let photosOn = pictureSourcePopup.indexOfSelectedItem == Self.pictureSources.firstIndex(of: .photos)
-        photosAlbumPopup.isEnabled = photosOn && !photosAlbumPopup.itemArray.isEmpty
-        photosAuthorizeButton.isEnabled = photosOn
-        let folderOn = pictureSourcePopup.indexOfSelectedItem == Self.pictureSources.firstIndex(of: .folder)
+        let photosOn = pictureSourcePopup.indexOfSelectedItem == pictureSources.firstIndex(of: .photos)
+        photosOpenHelperButton.isEnabled = photosOn
+        // Without the helper, the Photos source and its button aren't offered at all.
+        photosOpenHelperButton.superview?.isHidden = !pictureSources.contains(.photos)
+        let folderOn = pictureSourcePopup.indexOfSelectedItem == pictureSources.firstIndex(of: .folder)
         folderChooseButton.isEnabled = folderOn
     }
 
@@ -348,9 +355,9 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
     @objc private func pictureSourceChanged(_ sender: Any?) {
         updateEnabledState()
         let selected = pictureSourcePopup.indexOfSelectedItem
-        if selected == Self.pictureSources.firstIndex(of: .photos) {
-            reloadPhotosAlbums()
-        } else if selected == Self.pictureSources.firstIndex(of: .folder) {
+        if selected == pictureSources.firstIndex(of: .photos) {
+            showPhotosHelperStatus()
+        } else if selected == pictureSources.firstIndex(of: .folder) {
             updateFolderStatus()
         } else {
             photosStatusLabel.stringValue = "Random online photos with an offline bundled fallback."
@@ -378,17 +385,16 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         }
     }
 
-    @objc private func authorizePhotos(_ sender: Any?) {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard status == .notDetermined else {
-            reloadPhotosAlbums()
+    @objc private func openPhotosHelper(_ sender: Any?) {
+        let workspace = NSWorkspace.shared
+        guard let url = workspace.urlForApplication(withBundleIdentifier: PhotosBridge.helperBundleIdentifier)
+                ?? (FileManager.default.fileExists(atPath: PhotosBridge.helperInstallPath)
+                    ? URL(fileURLWithPath: PhotosBridge.helperInstallPath) : nil) else {
+            photosStatusLabel.stringValue = "Pickleball Photos isn't installed. Run the installer again to add it."
             return
         }
-        photosAuthorizeButton.isEnabled = false
-        photosStatusLabel.stringValue = "Waiting for Photos access…"
-        PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] _ in
-            DispatchQueue.main.async { self?.reloadPhotosAlbums() }
-        }
+        workspace.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        photosStatusLabel.stringValue = "Choose an album from the Pickleball Photos menu bar icon."
     }
 
     @objc private func tournamentsToggled(_ sender: Any?) {
@@ -458,13 +464,12 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         matchSettings.format = Self.formatChoices[max(0, formatPopup.indexOfSelectedItem)]
         matchSettings.profile = Self.profiles[max(0, profilePopup.indexOfSelectedItem)].rawValue
         matchSettings.save()
-        pictureSettings.source = Self.pictureSources[
-            max(0, pictureSourcePopup.indexOfSelectedItem)
-        ].rawValue
-        if pictureSettings.pictureSource == .photos,
-           let identifier = photosAlbumPopup.selectedItem?.representedObject as? String {
-            pictureSettings.photosAlbumIdentifier = identifier
-        }
+        let chosenSource = pictureSources[max(0, pictureSourcePopup.indexOfSelectedItem)]
+        // Keep a saved Photos choice while the helper is missing. It plays as
+        // online photos and comes back if the helper is reinstalled.
+        let keepSavedPhotos = pictureSettings.pictureSource == .photos
+            && !pictureSources.contains(.photos) && chosenSource == .online
+        if !keepSavedPhotos { pictureSettings.source = chosenSource.rawValue }
         pictureSettings.save()
         motionSettings.courtMotion = Self.motionChoices[max(0, motionPopup.indexOfSelectedItem)]
         motionSettings.save()
@@ -472,64 +477,18 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         dismiss(.OK)
     }
 
-    private func reloadPhotosAlbums() {
-        let state = PictureAuthorizationState(
-            status: PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        )
-        photosStatusLabel.stringValue = state.message
-        photosAuthorizeButton.title = state == .notDetermined ? "Authorize Photos…" : "Refresh Albums"
-        photosAlbumPopup.removeAllItems()
-        if state == .ready || state == .limited {
-            var albums: [(String, String)] = []
-            let smart = PHAssetCollection.fetchAssetCollections(
-                with: .smartAlbum, subtype: .smartAlbumUserLibrary, options: nil
-            )
-            smart.enumerateObjects { collection, _, _ in
-                albums.append((collection.localIdentifier, collection.localizedTitle ?? "All Photos"))
-            }
-            let user = PHAssetCollection.fetchAssetCollections(
-                with: .album, subtype: .albumRegular, options: nil
-            )
-            user.enumerateObjects { collection, _, _ in
-                albums.append((collection.localIdentifier, collection.localizedTitle ?? "Untitled Album"))
-            }
-            albums.sort { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending }
-            let savedIndex = albums.firstIndex { $0.0 == pictureSettings.photosAlbumIdentifier }
-            if savedIndex == nil {
-                let title = pictureSettings.photosAlbumIdentifier.isEmpty
-                    ? "Choose an album…"
-                    : "Saved album unavailable - choose another"
-                photosAlbumPopup.menu?.addItem(
-                    withTitle: title, action: nil, keyEquivalent: ""
-                )
-                photosAlbumPopup.item(at: 0)?.representedObject = nil
-            }
-            for (identifier, title) in albums {
-                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                item.representedObject = identifier
-                photosAlbumPopup.menu?.addItem(item)
-            }
-            if let savedIndex {
-                photosAlbumPopup.selectItem(at: savedIndex)
-            } else {
-                photosAlbumPopup.selectItem(at: 0)
-                if !pictureSettings.photosAlbumIdentifier.isEmpty {
-                    photosStatusLabel.stringValue = "The saved Photos album is unavailable; choose another album."
-                }
-            }
-            if albums.isEmpty {
-                photosStatusLabel.stringValue = "No eligible Photos albums were found."
-            }
-        }
+    private func showPhotosHelperStatus() {
+        photosStatusLabel.stringValue = PhotosBridge.loadManifest()?.summary
+            ?? "Open Pickleball Photos, grant Photos access, and choose an album from its menu bar icon."
         updateEnabledState()
     }
 
     private func refreshPictureStatus() {
-        switch pictureSettings.pictureSource {
+        switch pictureSources.contains(pictureSettings.pictureSource) ? pictureSettings.pictureSource : .online {
         case .online:
             photosStatusLabel.stringValue = "Random online photos with an offline bundled fallback."
         case .photos:
-            reloadPhotosAlbums()
+            showPhotosHelperStatus()
         case .folder:
             updateFolderStatus()
         }

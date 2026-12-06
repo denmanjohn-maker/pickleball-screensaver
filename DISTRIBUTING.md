@@ -100,18 +100,41 @@ raw `.saver` file:
 make dmg
 ```
 
-This builds the signed `.saver`, wraps it in an installer package
-(`PickleballScreensaver-<version>.pkg`) that places it in
-`/Library/Screen Savers` for all users on the Mac, then wraps that package in
-`PickleballScreensaver-<version>.dmg`. `make pkg` alone stops after the pkg if
+This builds the signed `.saver` and the **Pickleball Photos** menu bar helper,
+then wraps them in a product installer (`PickleballScreensaver-<version>.pkg`,
+laid out by `installer/Distribution.xml`) with two choices:
+
+- **Pickleball Screensaver** (required) goes to `/Library/Screen Savers` for
+  every user on the Mac.
+- **Pickleball Photos** (selected by default, can be unchecked) goes to
+  `/Applications`. Its postinstall script opens it for the logged-in user so
+  the menu bar icon and the Photos access prompt appear right away.
+
+The helper exists because a `.saver` runs inside Apple's `legacyScreenSaver`
+host, and Photos privacy checks that host, so the screen saver can't be granted
+Photos access itself. The helper exports the chosen album into the host's
+container, and the saver only offers the Photos source when the helper is
+installed. It is signed with the hardened runtime and the
+`com.apple.security.personal-information.photos-library` entitlement
+(`PhotosHelper/PhotosHelper.entitlements`). The pkg is then wrapped in
+`PickleballScreensaver-<version>.dmg`, whose notarization covers both bundles.
+The `make dist` zip contains only the `.saver`, so zip users don't see the
+Photos source. `make pkg` alone stops after the pkg if
 you don't need the disk image.
 
 ### What recipients do (pkg/dmg)
 
 1. Double-click the `.dmg` to mount it, then double-click the `.pkg` inside.
 2. Follow the Installer.app prompts (admin password required, since it
-   installs to `/Library/Screen Savers` for every user on the machine).
+   installs to `/Library/Screen Savers` for every user on the machine). The
+   **Installation Type** step lists Pickleball Photos; uncheck it to skip
+   Photos album support.
 3. Open **System Settings → Screen Saver** and select it.
+4. If Pickleball Photos was installed, allow Photos access when asked, then
+   choose an album from its menu bar icon. macOS may also ask once to let it
+   access data from other apps (the screen saver's folder); allow that too.
+   In the screen saver's **Options…**, set **Picture Reveal** to
+   **Photos album (via Pickleball Photos)**.
 
 ### Signing the pkg itself
 

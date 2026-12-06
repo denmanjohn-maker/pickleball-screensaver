@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'PickleballScreensaver/**'
+      - 'PhotosHelper/**'
+      - 'installer/**'
       - 'docs/**'
       - 'scripts/preview/**'
       - 'scripts/tests/**'
@@ -14,6 +16,8 @@ on:
     branches: [main]
     paths:
       - 'PickleballScreensaver/**'
+      - 'PhotosHelper/**'
+      - 'installer/**'
       - 'docs/**'
       - 'scripts/preview/**'
       - 'scripts/tests/**'
@@ -34,3 +38,10 @@ jobs:
         run: make test
       - name: Build universal screensaver
         run: make
+      - name: Build the installer with the Pickleball Photos helper
+        run: |
+          make pkg
+          pkgutil --payload-files PickleballScreensaver-*.pkg > "$RUNNER_TEMP/payload.txt"
+          grep -F "Applications/Pickleball Photos.app/Contents/MacOS/Pickleball Photos" "$RUNNER_TEMP/payload.txt"
+          grep -F "Library/Screen Savers/PickleballScreensaver.saver/Contents/MacOS/PickleballScreensaver" "$RUNNER_TEMP/payload.txt"
+          codesign -d --entitlements - "build/Pickleball Photos.app" 2>&1 | grep -F photos-library

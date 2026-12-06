@@ -12,10 +12,12 @@ final class FolderPictureProvider: PictureProviding {
     private var loaded = false
     private let folder: URL
     private let hasAccess: Bool
+    private let securityScoped: Bool
     private let decodeQueue = DispatchQueue(label: "com.pickleball.screensaver.picture-folder", qos: .utility)
 
     var sourceUnavailable: Bool { loaded && (!hasAccess || files.isEmpty) }
 
+    /// A folder the user chose in Options, reopened from its security-scoped bookmark.
     init?(bookmark: Data) {
         var stale = false
         guard let resolved = try? URL(
@@ -28,29 +30,22 @@ final class FolderPictureProvider: PictureProviding {
             return nil
         }
         folder = resolved
+        securityScoped = true
         hasAccess = resolved.startAccessingSecurityScopedResource()
         files = []
         if hasAccess {
             statusMessage = "Loading local images…"
-            decodeQueue.async { [weak self] in
+            loadFiles(emptyMessage: "The selected folder contains no supported images.") {
                 let keys: [URLResourceKey] = [.isRegularFileKey]
                 let enumerator = FileManager.default.enumerator(
                     at: resolved, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
                 )
-                let files = enumerator?.compactMap { item -> URL? in
+                return enumerator?.compactMap { item -> URL? in
                     guard let url = item as? URL,
                           Self.supportedExtensions.contains(url.pathExtension.lowercased()),
-                          (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+                          Self.isRegularFile(url) else { return nil }
                     return url
-                }.shuffled() ?? []
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.files = files
-                    self.loaded = true
-                    self.statusMessage = files.isEmpty
-                        ? "The selected folder contains no supported images."
-                        : "\(files.count) local image\(files.count == 1 ? "" : "s") ready."
-                }
+                } ?? []
             }
         } else {
             loaded = true
@@ -58,8 +53,43 @@ final class FolderPictureProvider: PictureProviding {
         }
     }
 
+    /// A directory this process can already read, limited to the named files.
+    /// Used for the Pickleball Photos helper's export folder.
+    init(directory: URL, allowedFiles: [String]) {
+        folder = directory
+        securityScoped = false
+        hasAccess = true
+        files = []
+        statusMessage = "Loading Photos album images…"
+        loadFiles(emptyMessage: "The Photos album has no exported images yet.") {
+            allowedFiles.compactMap { name -> URL? in
+                guard PhotosBridge.isSafeFileName(name) else { return nil }
+                let url = directory.appendingPathComponent(name, isDirectory: false)
+                return Self.isRegularFile(url) ? url : nil
+            }
+        }
+    }
+
     deinit {
-        if hasAccess { folder.stopAccessingSecurityScopedResource() }
+        if securityScoped && hasAccess { folder.stopAccessingSecurityScopedResource() }
+    }
+
+    private static func isRegularFile(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+
+    private func loadFiles(emptyMessage: String, _ list: @escaping () -> [URL]) {
+        decodeQueue.async { [weak self] in
+            let files = list().shuffled()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.files = files
+                self.loaded = true
+                self.statusMessage = files.isEmpty
+                    ? emptyMessage
+                    : "\(files.count) local image\(files.count == 1 ? "" : "s") ready."
+            }
+        }
     }
 
     func takeNext() -> CGImage? {
@@ -80,7 +110,7 @@ final class FolderPictureProvider: PictureProviding {
                     [
                         kCGImageSourceCreateThumbnailFromImageAlways: true,
                         kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceThumbnailMaxPixelSize: PhotosPictureProvider.maxPixelSize,
+                        kCGImageSourceThumbnailMaxPixelSize: PhotosBridge.maxPixelSize,
                         kCGImageSourceShouldCacheImmediately: true,
                     ] as CFDictionary
                 )
@@ -104,5 +134,48 @@ final class FolderPictureProvider: PictureProviding {
     private func removeFailedFile(_ url: URL) {
         files.removeAll { $0 == url }
         nextIndex = files.isEmpty ? 0 : nextIndex % files.count
+    }
+}
+
+/// Photos album images exported by the Pickleball Photos helper. Re-reads the
+/// manifest at most once a minute and switches to the new set when the helper
+/// re-syncs. It never reports itself unavailable, so an album chosen later
+/// (or after a helper restart) still appears without reopening Options.
+final class HelperPictureProvider: PictureProviding {
+    static let manifestPollInterval: TimeInterval = 60
+
+    let sourceUnavailable = false
+    private let directory: URL
+    private var generation: Int?
+    private var inner: FolderPictureProvider?
+    private var nextManifestCheck: TimeInterval = 0
+
+    init(directory: URL = PhotosBridge.bridgeDirectory()) {
+        self.directory = directory
+    }
+
+    func takeNext() -> CGImage? {
+        inner?.takeNext()
+    }
+
+    func updateIfNeeded() {
+        let now = Date().timeIntervalSinceReferenceDate
+        if now >= nextManifestCheck {
+            nextManifestCheck = now + Self.manifestPollInterval
+            reloadManifest()
+        }
+        inner?.updateIfNeeded()
+    }
+
+    private func reloadManifest() {
+        guard let manifest = PhotosBridge.loadManifest(from: directory),
+              manifest.status == .ok, !manifest.files.isEmpty else {
+            generation = nil
+            inner = nil
+            return
+        }
+        guard manifest.generation != generation else { return }
+        generation = manifest.generation
+        inner = FolderPictureProvider(directory: directory, allowedFiles: manifest.files)
     }
 }

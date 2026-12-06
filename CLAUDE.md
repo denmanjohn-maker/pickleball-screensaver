@@ -9,6 +9,9 @@ make                    # build PickleballScreensaver.saver
 make install            # install to ~/Library/Screen Savers
 make clean              # remove the build artifact
 make test               # deterministic engine and projection regression checks
+make helper             # build the Pickleball Photos menu bar helper (build/Pickleball Photos.app)
+make install-helper     # copy the helper to /Applications and open it
+make pkg                # product installer: required saver + opt-out Photos helper
 ```
 
 The project uses `swiftc` directly via Makefile. `scripts/tests/run.sh` builds
@@ -29,7 +32,7 @@ page through a Playwright route, so no web server is needed. Edit the HTML, not 
 
 ```sh
 swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
-  -framework Cocoa -framework Photos -framework ScreenSaver \
+  -framework Cocoa -framework ScreenSaver \
   PickleballScreensaver/*.swift scripts/preview/main.swift -o /tmp/pbpreview
 /tmp/pbpreview <outDir> [seconds] [startClock] [flags]
 ```
@@ -123,8 +126,9 @@ randomness. `PictureReveal.swift` owns Picture Reveal: a court-space gray mask
 the ball's ground track erases during live play, warped with the photo onto the
 projected court by Core Image (cached per mask revision/projection). A game end
 shows the full photo; the next game's first contact swaps in a queued photo from
-`PictureProvider` (Picsum), `PhotosPictureProvider` (PhotoKit album IDs), or
-`FolderPictureProvider` (security-scoped local bookmarks). Photos are never
+`PictureProvider` (Picsum), `HelperPictureProvider` (a Photos album exported by
+the Pickleball Photos helper), or `FolderPictureProvider` (security-scoped local
+bookmarks). Photos are never
 copied or uploaded and decoding stays off the render thread. Appearance changes,
 reseeds, and format changes reset visual history.
 `HolidayEffects.swift` owns the four holiday looks: sky decor (hearts, bats and
@@ -147,7 +151,30 @@ background tint, haze, clouds, rain, or snow; gameplay and court colors do not c
 **Providers** — asynchronous providers are called from `animateOneFrame`. Network providers self-throttle using a `nextFetch: TimeInterval` sentinel so they never block the render loop:
 - `WeatherProvider` — fetches Open-Meteo every 30 min (2 min retry). No API key.
 - `TournamentProvider` — fetches pickleballtournamentapi.com every hour (10 min retry). Matches the weather city to the nearest of 25 hard-coded US metros; shows an "unsupported region" message if the city is >60 miles from any of them. No API key.
-- `PictureProvider`, `PhotosPictureProvider`, and `FolderPictureProvider` — one queued image at a time for Picture Reveal.
+- `PictureProvider`, `HelperPictureProvider`, and `FolderPictureProvider` — one queued image at a time for Picture Reveal.
+
+### Pickleball Photos helper — `PhotosHelper/`
+
+The saver can't use PhotoKit: macOS runs it inside Apple's sandboxed
+`legacyScreenSaver` host, and Photos privacy (TCC) checks that host, which has no
+usage string, so access is denied silently and the saver never appears under
+Privacy & Security → Photos. `PhotosHelper/` is a separate `LSUIElement` menu bar
+app (`com.pickleball.screensaver.photos-helper`, installed to `/Applications` by
+the pkg's opt-out choice). It asks for Photos access, lets the user pick an album,
+and `AlbumExporter` writes up to 500 of the album's newest images as metadata-free
+2048 px JPEGs (hashed names) plus `manifest.json` into the host's container:
+`~/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Application Support/Pickleball Photos/`.
+It re-syncs on `PHPhotoLibraryChangeObserver` changes and registers itself as a
+login item (`SMAppService`). `PickleballScreensaver/PhotosBridge.swift` is
+compiled into both targets. It holds the paths, the manifest format (written
+last, atomically) and `isHelperInstalled`. The saver offers the Photos source
+only when the helper is installed. A saved Photos choice plays as online photos
+until the helper returns. `HelperPictureProvider` re-reads the manifest at most
+once a minute. The saver links no Photos framework.
+
+`installer/Distribution.xml` lays out `make pkg`'s product installer
+(`customize="always"`: the screensaver is required, the helper is selected by
+default). `installer/helper-scripts/postinstall` opens the helper for the console user.
 
 **Settings** — all user preferences are stored in `ScreenSaverDefaults` under module `com.pickleball.screensaver`. Settings structs include rotation choices, the named `MatchProfile`, picture source, weather, tournaments, drills, and motion. `ConfigureSheetController` in `ConfigureSheet.swift` is a programmatic `NSPanel` (no XIB).
 

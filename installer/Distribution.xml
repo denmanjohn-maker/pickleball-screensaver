@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Product installer for Pickleball Screensaver (built by `make pkg`).
+  customize="always" opens the Installation Type pane with both choices
+  visible. The screensaver is required; Pickleball Photos is selected by
+  default and can be unchecked. Without it, the screensaver hides the
+  Photos album source for Picture Reveal.
+-->
+<installer-gui-script minSpecVersion="2">
+    <title>Pickleball Screensaver</title>
+    <options customize="always" require-scripts="false" rootVolumeOnly="true" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <allowed-os-versions>
+        <os-version min="14.0"/>
+    </allowed-os-versions>
+
+    <choices-outline>
+        <line choice="screensaver"/>
+        <line choice="photos-helper"/>
+    </choices-outline>
+
+    <choice id="screensaver"
+            title="Pickleball Screensaver"
+            description="The animated pickleball screen saver, installed for every user on this Mac."
+            selected="true" enabled="false">
+        <pkg-ref id="com.pickleball.screensaver.pkg"/>
+    </choice>
+
+    <choice id="photos-helper"
+            title="Pickleball Photos (menu bar helper)"
+            description="Lets Picture Reveal show photos from an album in your Photos library. A small menu bar app asks for Photos access, lets you pick an album, and keeps resized copies (with location and other metadata removed) where only the screen saver reads them. Nothing is uploaded. Leave this unchecked to use only online photos or a folder you choose."
+            start_selected="true" start_enabled="true">
+        <pkg-ref id="com.pickleball.screensaver.photos-helper.pkg"/>
+    </choice>
+
+    <pkg-ref id="com.pickleball.screensaver.pkg" onConclusion="none">PickleballScreensaver-component.pkg</pkg-ref>
+    <pkg-ref id="com.pickleball.screensaver.photos-helper.pkg" onConclusion="none">PickleballPhotos-component.pkg</pkg-ref>
+</installer-gui-script>

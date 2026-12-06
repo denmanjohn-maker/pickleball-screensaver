@@ -1,5 +1,4 @@
 import Foundation
-import Photos
 import ScreenSaver
 
 enum PictureSource: String, CaseIterable {
@@ -10,15 +9,20 @@ enum PictureSource: String, CaseIterable {
     var title: String {
         switch self {
         case .online: return "Random online photos"
-        case .photos: return "Photos library album"
+        case .photos: return "Photos album (via Pickleball Photos)"
         case .folder: return "Local photo folder"
         }
+    }
+
+    /// Sources offered in Options. Photos albums need the Pickleball Photos
+    /// helper, so that choice is hidden when the helper isn't installed.
+    static func available(helperInstalled: Bool) -> [PictureSource] {
+        allCases.filter { $0 != .photos || helperInstalled }
     }
 }
 
 struct PictureSettings: Equatable {
     var source = PictureSource.online.rawValue
-    var photosAlbumIdentifier = ""
     var folderBookmark: Data?
 
     var pictureSource: PictureSource {
@@ -34,7 +38,6 @@ struct PictureSettings: Equatable {
         guard let defaults else { return settings }
         settings.source = PictureSource(rawValue: defaults.string(forKey: "PictureSource") ?? "")?.rawValue
             ?? PictureSource.online.rawValue
-        settings.photosAlbumIdentifier = defaults.string(forKey: "PicturePhotosAlbum") ?? ""
         settings.folderBookmark = defaults.data(forKey: "PictureFolderBookmark")
         return settings
     }
@@ -42,41 +45,13 @@ struct PictureSettings: Equatable {
     func save() {
         guard let defaults = Self.defaults else { return }
         defaults.set(pictureSource.rawValue, forKey: "PictureSource")
-        defaults.set(photosAlbumIdentifier, forKey: "PicturePhotosAlbum")
+        // The album is chosen in the helper, so drop the old PhotoKit album ID.
+        defaults.removeObject(forKey: "PicturePhotosAlbum")
         if let folderBookmark {
             defaults.set(folderBookmark, forKey: "PictureFolderBookmark")
         } else {
             defaults.removeObject(forKey: "PictureFolderBookmark")
         }
         defaults.synchronize()
-    }
-}
-
-enum PictureAuthorizationState: Equatable {
-    case notDetermined
-    case ready
-    case limited
-    case denied
-    case restricted
-
-    init(status: PHAuthorizationStatus) {
-        switch status {
-        case .authorized: self = .ready
-        case .limited: self = .limited
-        case .denied: self = .denied
-        case .restricted: self = .restricted
-        case .notDetermined: self = .notDetermined
-        @unknown default: self = .restricted
-        }
-    }
-
-    var message: String {
-        switch self {
-        case .notDetermined: return "Choose “Authorize Photos…” to select an album."
-        case .ready: return "Photos access is enabled; images stay on this Mac."
-        case .limited: return "Limited access is enabled; choose from an approved album."
-        case .denied: return "Photos access is denied. Change it in System Settings > Privacy & Security > Photos."
-        case .restricted: return "Photos access is restricted on this Mac."
-        }
     }
 }

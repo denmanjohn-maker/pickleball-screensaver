@@ -1,6 +1,5 @@
 import ScreenSaver
 import AppKit
-import Photos
 
 // MARK: - Types
 
@@ -284,13 +283,12 @@ class PickleballScreensaverView: ScreenSaverView {
         case .online:
             pictureProvider = PictureProvider()
         case .photos:
-            let authorization = PictureAuthorizationState(
-                status: PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            )
-            pictureProvider = authorization == .ready || authorization == .limited
-                ? PhotosPictureProvider(albumIdentifier: pictureSettings.photosAlbumIdentifier)
-                : nil
-            if pictureProvider == nil { reveal.clearPhotoSource() }
+            // Album photos come from the Pickleball Photos helper. Without it
+            // the source isn't offered, and a saved choice falls back to online
+            // photos until the helper is installed again.
+            pictureProvider = PhotosBridge.isHelperInstalled()
+                ? HelperPictureProvider()
+                : PictureProvider()
         case .folder:
             pictureProvider = pictureSettings.folderBookmark.flatMap {
                 FolderPictureProvider(bookmark: $0)

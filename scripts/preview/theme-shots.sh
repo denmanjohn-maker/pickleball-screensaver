@@ -41,7 +41,7 @@ trap 'rm -rf "$work"' EXIT
 
 echo "building the preview harness..."
 swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
-  -framework Cocoa -framework Photos -framework ScreenSaver \
+  -framework Cocoa -framework ScreenSaver \
   PickleballScreensaver/*.swift scripts/preview/main.swift -o "$work/pbpreview"
 
 shoot() {   # shoot <appearance> <out-jpg> <sampled-frame>

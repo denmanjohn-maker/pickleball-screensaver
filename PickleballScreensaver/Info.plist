@@ -22,7 +22,5 @@
 	<string>10</string>
 	<key>NSPrincipalClass</key>
 	<string>PickleballScreensaver.PickleballScreensaverView</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Pickleball Screensaver uses selected Photos library albums only for the Picture Reveal appearance. Photos stay on this Mac and are never copied or uploaded.</string>
 </dict>
 </plist>
