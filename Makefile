@@ -21,6 +21,21 @@ ARCH_BINS  = $(foreach arch,$(ARCHS),$(BUILD_DIR)/$(arch)/PickleballScreensaver)
 INSTALL_DIR = $(HOME)/Library/Screen\ Savers
 
 VERSION    = $(shell /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" $(PLIST_SRC))
+BUILD_NUMBER = $(shell /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" $(PLIST_SRC))
+
+# Pickleball Photos: the menu bar helper that exports a Photos album for
+# Picture Reveal (a .saver can't be granted Photos access itself). The app
+# name has a space, so make tracks it through a stamp file and recipes quote it.
+HELPER_NAME    = Pickleball Photos
+HELPER_APP     = $(BUILD_DIR)/$(HELPER_NAME).app
+HELPER_STAMP   = $(BUILD_DIR)/helper.stamp
+HELPER_SOURCES = $(wildcard PhotosHelper/*.swift) PickleballScreensaver/PhotosBridge.swift
+HELPER_PLIST   = PhotosHelper/Info.plist
+HELPER_ENTITLEMENTS = PhotosHelper/PhotosHelper.entitlements
+HELPER_ARCH_BINS = $(foreach arch,$(ARCHS),$(BUILD_DIR)/helper-$(arch)/PickleballPhotos)
+HELPER_PKG_ID  = com.pickleball.screensaver.photos-helper.pkg
+HELPER_INSTALL_DIR = /Applications
+BRIDGE_DIR     = $(HOME)/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Application Support/$(HELPER_NAME)
 DIST_ZIP   = PickleballScreensaver-$(VERSION).zip
 # Override for notarized releases, e.g. make dist SIGN_ID="Developer ID Application: Your Name (TEAMID)"
 SIGN_ID   ?= -
@@ -28,6 +43,7 @@ SIGN_ID   ?= -
 PKG        = PickleballScreensaver-$(VERSION).pkg
 DMG        = PickleballScreensaver-$(VERSION).dmg
 PKG_ROOT   = pkgroot
+PKG_PARTS  = pkgparts
 DMG_ROOT   = dmgroot
 PKG_ID     = com.pickleball.screensaver.pkg
 # Unescaped (used only inside double-quoted make/shell strings below).
@@ -37,7 +53,7 @@ PKG_INSTALL_DIR = /Library/Screen Savers
 # e.g. make pkg INSTALLER_SIGN_ID="Developer ID Installer: Your Name (TEAMID)"
 INSTALLER_SIGN_ID ?=
 
-.PHONY: all clean install uninstall dist pkg dmg test
+.PHONY: all clean install uninstall dist pkg dmg test helper install-helper
 
 all: $(BUNDLE)
 
@@ -50,13 +66,39 @@ $(BUILD_DIR)/%/PickleballScreensaver: $(SOURCES)
 		-sdk "$(SDK)" \
 		-target "$*-apple-macos14.0" \
 		-framework Cocoa \
-		-framework Photos \
 		-framework ScreenSaver \
 		-module-name PickleballScreensaver \
 		$(SOURCES) \
 		-emit-library \
 		-Xlinker -bundle \
 		-o "$@"
+
+$(BUILD_DIR)/helper-%/PickleballPhotos: $(HELPER_SOURCES)
+	@mkdir -p $(dir $@)
+	swiftc \
+		-sdk "$(SDK)" \
+		-target "$*-apple-macos14.0" \
+		-framework Cocoa \
+		-framework Photos \
+		-framework ServiceManagement \
+		-module-name PickleballPhotos \
+		$(HELPER_SOURCES) \
+		-o "$@"
+
+helper: $(HELPER_STAMP)
+
+# Ad-hoc signed so a local build launches; `make pkg` re-signs for release.
+$(HELPER_STAMP): $(HELPER_ARCH_BINS) $(HELPER_PLIST) $(HELPER_ENTITLEMENTS) $(PLIST_SRC) PickleballScreensaver/Resources/AppIcon.icns
+	rm -rf "$(HELPER_APP)"
+	mkdir -p "$(HELPER_APP)/Contents/MacOS" "$(HELPER_APP)/Contents/Resources"
+	lipo -create $(HELPER_ARCH_BINS) -output "$(HELPER_APP)/Contents/MacOS/$(HELPER_NAME)"
+	cp $(HELPER_PLIST) "$(HELPER_APP)/Contents/Info.plist"
+	cp PickleballScreensaver/Resources/AppIcon.icns "$(HELPER_APP)/Contents/Resources/"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" "$(HELPER_APP)/Contents/Info.plist"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(BUILD_NUMBER)" "$(HELPER_APP)/Contents/Info.plist"
+	codesign --force --sign - --entitlements $(HELPER_ENTITLEMENTS) "$(HELPER_APP)"
+	@touch $@
+	@echo "Built $(HELPER_APP)"
 
 $(BUNDLE): $(ARCH_BINS) $(PLIST_SRC) $(RESOURCES)
 	@mkdir -p $(MACOS_DIR) $(RES_DIR)
@@ -74,8 +116,18 @@ install: $(BUNDLE)
 	@echo "Installed to $(INSTALL_DIR)/$(BUNDLE)"
 	@echo "Open System Settings → Screen Saver to enable it."
 
+# Local testing of the Photos helper; the pkg installs it for recipients.
+install-helper: $(HELPER_STAMP)
+	-pkill -x "$(HELPER_NAME)"
+	rm -rf "$(HELPER_INSTALL_DIR)/$(HELPER_NAME).app"
+	cp -R "$(HELPER_APP)" "$(HELPER_INSTALL_DIR)/"
+	open "$(HELPER_INSTALL_DIR)/$(HELPER_NAME).app"
+	@echo "Installed $(HELPER_INSTALL_DIR)/$(HELPER_NAME).app"
+
 uninstall:
 	rm -rf $(INSTALL_DIR)/$(BUNDLE)
+	-pkill -x "$(HELPER_NAME)"
+	rm -rf "$(HELPER_INSTALL_DIR)/$(HELPER_NAME).app" "$(BRIDGE_DIR)"
 	@echo "Uninstalled."
 
 # Sign and zip the bundle for distribution. Ad-hoc signed by default;
@@ -90,26 +142,41 @@ endif
 	ditto -c -k --keepParent "$(BUNDLE)" "$(DIST_ZIP)"
 	@echo "Created $(DIST_ZIP)"
 
-# Build a signed .saver and wrap it in a system installer package that
-# places it in /Library/Screen Savers (all users) via Installer.app.
-pkg: $(BUNDLE)
+# Build a signed .saver and the Pickleball Photos helper, then wrap them in a
+# product installer (installer/Distribution.xml). The screensaver goes to
+# /Library/Screen Savers for all users and is required. The helper goes to
+# /Applications and is an opt-out choice in Installer's Customize pane.
+pkg: $(BUNDLE) $(HELPER_STAMP)
 ifeq ($(SIGN_ID),-)
 	codesign --force --sign - "$(BUNDLE)"
+	codesign --force --sign - --entitlements $(HELPER_ENTITLEMENTS) "$(HELPER_APP)"
 else
 	codesign --force --options runtime --timestamp --sign "$(SIGN_ID)" "$(BUNDLE)"
+	codesign --force --options runtime --timestamp --entitlements $(HELPER_ENTITLEMENTS) \
+		--sign "$(SIGN_ID)" "$(HELPER_APP)"
 endif
 	codesign --verify --verbose=2 "$(BUNDLE)"
-	rm -rf "$(PKG_ROOT)"
-	mkdir -p "$(PKG_ROOT)$(PKG_INSTALL_DIR)"
-	cp -r "$(BUNDLE)" "$(PKG_ROOT)$(PKG_INSTALL_DIR)/"
+	codesign --verify --strict --verbose=2 "$(HELPER_APP)"
+	rm -rf "$(PKG_ROOT)" "$(PKG_PARTS)"
+	mkdir -p "$(PKG_ROOT)/saver$(PKG_INSTALL_DIR)" "$(PKG_ROOT)/helper$(HELPER_INSTALL_DIR)" "$(PKG_PARTS)"
+	cp -R "$(BUNDLE)" "$(PKG_ROOT)/saver$(PKG_INSTALL_DIR)/"
+	cp -R "$(HELPER_APP)" "$(PKG_ROOT)/helper$(HELPER_INSTALL_DIR)/"
+	# Install the helper exactly at /Applications, even if a copy exists elsewhere.
+	pkgbuild --analyze --root "$(PKG_ROOT)/helper" "$(PKG_PARTS)/helper-components.plist"
+	/usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$(PKG_PARTS)/helper-components.plist"
+	pkgbuild --root "$(PKG_ROOT)/saver" --identifier $(PKG_ID) --version $(VERSION) \
+		--install-location / "$(PKG_PARTS)/PickleballScreensaver-component.pkg"
+	pkgbuild --root "$(PKG_ROOT)/helper" --component-plist "$(PKG_PARTS)/helper-components.plist" \
+		--scripts installer/helper-scripts --identifier $(HELPER_PKG_ID) --version $(VERSION) \
+		--install-location / "$(PKG_PARTS)/PickleballPhotos-component.pkg"
 ifeq ($(INSTALLER_SIGN_ID),)
-	pkgbuild --root "$(PKG_ROOT)" --identifier $(PKG_ID) --version $(VERSION) \
-		--install-location / "$(PKG)"
+	productbuild --distribution installer/Distribution.xml --package-path "$(PKG_PARTS)" \
+		--version $(VERSION) "$(PKG)"
 else
-	pkgbuild --root "$(PKG_ROOT)" --identifier $(PKG_ID) --version $(VERSION) \
-		--install-location / --sign "$(INSTALLER_SIGN_ID)" "$(PKG)"
+	productbuild --distribution installer/Distribution.xml --package-path "$(PKG_PARTS)" \
+		--version $(VERSION) --sign "$(INSTALLER_SIGN_ID)" "$(PKG)"
 endif
-	rm -rf "$(PKG_ROOT)"
+	rm -rf "$(PKG_ROOT)" "$(PKG_PARTS)"
 	@echo "Created $(PKG)"
 
 # Wrap the installer package in a disk image for distribution.
@@ -124,5 +191,5 @@ dmg: pkg
 	@echo "Created $(DMG)"
 
 clean:
-	rm -rf $(BUNDLE) $(BUILD_DIR) $(PKG_ROOT) $(DMG_ROOT) \
+	rm -rf $(BUNDLE) $(BUILD_DIR) $(PKG_ROOT) $(PKG_PARTS) $(DMG_ROOT) \
 		PickleballScreensaver-*.zip PickleballScreensaver-*.pkg PickleballScreensaver-*.dmg

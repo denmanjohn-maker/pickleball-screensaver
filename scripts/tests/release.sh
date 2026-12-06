@@ -108,6 +108,34 @@ ASSET_FILES="$work/missing.dmg" check draft-upload success 1 "Missing release as
 [[ ! -s "$CALL_LOG" ]]
 echo "All draft release upload regression checks passed"
 
+python3 - <<'INSTALLER'
+import os
+import xml.etree.ElementTree as ET
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(f"FAIL: installer: {message}")
+
+root = ET.parse("installer/Distribution.xml").getroot()
+choices = {c.get("id"): c for c in root.findall("choice")}
+outline = [line.get("choice") for line in root.find("choices-outline")]
+check(outline == ["screensaver", "photos-helper"], "Installer must offer the screensaver and the Photos helper")
+saver, helper = choices["screensaver"], choices["photos-helper"]
+check(saver.get("enabled") == "false" and saver.get("selected") == "true", "Screensaver choice must be required")
+check(helper.get("start_selected") == "true" and helper.get("start_enabled") == "true", "Photos helper must be opt-out")
+check(root.find("options").get("customize") == "always", "Installer must show the choices")
+refs = {r.get("id"): (r.text or "").strip() for r in root.findall("pkg-ref") if r.text}
+check(refs == {
+    "com.pickleball.screensaver.pkg": "PickleballScreensaver-component.pkg",
+    "com.pickleball.screensaver.photos-helper.pkg": "PickleballPhotos-component.pkg",
+}, "Installer package references must match the Makefile")
+makefile = open("Makefile").read()
+for name in refs.values():
+    check(name in makefile, f"Makefile does not build {name}")
+check(os.access("installer/helper-scripts/postinstall", os.X_OK), "Helper postinstall must be executable")
+print("All installer checks passed")
+INSTALLER
+
 ruby - <<'RUBY'
 require 'yaml'
 

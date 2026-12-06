@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 
 var failures: [String] = []
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -288,6 +289,100 @@ if !CommandLine.arguments.contains("--engine-only") {
                   "Options popup \(popup.itemTitles.first ?? "?") clipped")
         }
     }
+
+    // Photos albums come through the Pickleball Photos helper. Without it the
+    // source is not offered.
+    let photosTitle = PictureSource.photos.title
+    let savedHelperCheck = PhotosBridge.isHelperInstalled
+    for installed in [false, true] {
+        PhotosBridge.isHelperInstalled = { installed }
+        check(PictureSource.available(helperInstalled: installed).contains(.photos) == installed,
+              "Photos source availability with helper installed=\(installed)")
+        controller.refresh()
+        check(popups(in: content).contains { $0.itemTitles.contains(photosTitle) } == installed,
+              "Options Photos source shown with helper installed=\(installed)")
+    }
+    PhotosBridge.isHelperInstalled = savedHelperCheck
+    checkPhotosBridge()
+}
+
+func spinMainRunLoop(until done: () -> Bool, timeout: TimeInterval = 5) {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !done() && Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+}
+
+func checkPhotosBridge() {
+    let manifest = PhotosBridgeManifest(
+        generation: 3, albumIdentifier: "album-id", albumTitle: "Beach",
+        files: ["a.jpg", "../escape.jpg", ".hidden.jpg", "nested/b.jpg", "c.png", "b.jpg"],
+        status: .ok, updatedAt: Date(timeIntervalSince1970: 1_800_000_000))
+    let decoded = manifest.encoded().flatMap(PhotosBridgeManifest.decode)
+    check(decoded?.files == ["a.jpg", "b.jpg"], "Manifest must keep only bare JPEG names")
+    check(decoded?.albumTitle == "Beach" && decoded?.generation == 3 && decoded?.status == .ok,
+          "Manifest round trip")
+    var future = manifest
+    future.version = PhotosBridgeManifest.currentVersion + 1
+    check(future.encoded().flatMap(PhotosBridgeManifest.decode) == nil, "Unknown manifest version accepted")
+    check(PhotosBridgeManifest.decode(Data("{\"version\":1}".utf8)) == nil, "Malformed manifest accepted")
+    check(PhotosBridge.bridgeDirectory(home: URL(fileURLWithPath: "/Users/x")).path
+          == "/Users/x/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Application Support/Pickleball Photos",
+          "Bridge directory must be inside the screensaver host's container")
+
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("pickleball-bridge-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func writeJPEG(_ name: String) {
+        let ctx = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        let url = directory.appendingPathComponent(name)
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+        CGImageDestinationFinalize(dest)
+    }
+    writeJPEG("a.jpg")
+    writeJPEG("stray.jpg")
+
+    let folder = FolderPictureProvider(directory: directory, allowedFiles: ["a.jpg", "missing.jpg", "../a.jpg"])
+    spinMainRunLoop(until: { folder.statusMessage.hasSuffix("ready.") || folder.sourceUnavailable })
+    check(folder.statusMessage == "1 local image ready.", "Bridge folder must list only manifest files: \(folder.statusMessage)")
+    folder.updateIfNeeded()
+    spinMainRunLoop(until: { folder.ready != nil })
+    check(folder.takeNext() != nil, "Bridge folder image did not decode")
+
+    let helper = HelperPictureProvider(directory: directory)
+    helper.updateIfNeeded()
+    check(helper.takeNext() == nil && !helper.sourceUnavailable, "Helper provider without a manifest must wait, not give up")
+    var ready = manifest
+    ready.files = ["a.jpg"]
+    try? ready.encoded()?.write(to: directory.appendingPathComponent(PhotosBridge.manifestFileName))
+    let reloaded = HelperPictureProvider(directory: directory, pollInterval: 0)
+    var image: CGImage?
+    spinMainRunLoop(until: {
+        reloaded.updateIfNeeded()
+        image = reloaded.takeNext()
+        return image != nil
+    })
+    check(image != nil, "Helper provider did not deliver an exported album image")
+    check(!reloaded.takeClearRequest(), "Helper provider asked to clear a valid album")
+
+    // The album is deleted in Photos: photos already shown must be dropped,
+    // and the provider keeps polling so a newly chosen album can appear.
+    var missing = ready
+    missing.generation += 1
+    missing.status = .albumMissing
+    missing.files = []
+    try? missing.encoded()?.write(to: directory.appendingPathComponent(PhotosBridge.manifestFileName))
+    reloaded.updateIfNeeded()
+    check(reloaded.takeClearRequest(), "Removed album photos were not cleared")
+    check(!reloaded.takeClearRequest(), "Clear request must fire once")
+    check(!reloaded.sourceUnavailable && reloaded.takeNext() == nil,
+          "Helper provider must wait for a new album after one is removed")
 }
 
 if !failures.isEmpty {

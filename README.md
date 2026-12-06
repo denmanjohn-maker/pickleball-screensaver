@@ -25,7 +25,7 @@ preserved.
 | Rally Painting | Team-colored brushstrokes build up on a dark court across rallies, then gently dissolve when a game ends. Older strokes fade out during long games to keep the artwork bounded. |
 | Sun-Faded Rec League | A nostalgic community court in weathered olive, faded teal, and warm cream, with subtle sun-worn grain. |
 | Saturday Broadcast | Saturated teal and navy, golden court lines, broadcast-style accents, and a faint CRT scanline finish. |
-| Picture Reveal | A selected photo hides under a silver court. The ball's path erases the cover in stripes, revealing more of the picture as the game goes on; each finished game shows the whole photo, then a new one starts covered. Use a Photos library album, a security-scoped local folder, or random [Lorem Picsum](https://picsum.photos) photos; a built-in image is used offline. |
+| Picture Reveal | A selected photo hides under a silver court. The ball's path erases the cover in stripes, revealing more of the picture as the game goes on; each finished game shows the whole photo, then a new one starts covered. Use a Photos album (through the optional Pickleball Photos menu bar helper), a security-scoped local folder, or random [Lorem Picsum](https://picsum.photos) photos; a built-in image is used offline. |
 | Love Match | Valentine's Day: a rose court with heart decals, a hot-pink heart-shaped ball, heart bursts on bounces, hearts floating up the sky, and a scoreboard that calls zero "LOVE". |
 | Haunted Court | Halloween: glowing orange lines on a moonlit court, cobwebbed corners, a jack-o'-lantern ball, slime splats, tiny ghosts off every paddle, a dangling spider, bats, and green fog. |
 | Candy Cane Classic | Christmas: evergreen and crimson court with candy-cane lines, twinkling string lights on a tinsel net, a glass-ornament ball, snowflake bounces, and falling snow. |
@@ -99,6 +99,21 @@ To install it for the current user:
 ```sh
 make install
 ```
+
+### Photos albums: the Pickleball Photos helper
+
+macOS runs screen savers inside Apple's own host process, so a `.saver` never
+appears under **Privacy & Security → Photos** and can't be granted access.
+Albums go through **Pickleball Photos** instead: a small menu bar app that the
+installer adds by default (uncheck it under **Customize** to skip it). It asks
+for Photos access, lets you choose an album from its menu, and keeps up to 500
+of the album's newest photos as resized JPEGs (location and other metadata
+removed) in the screen saver's own container. It re-syncs when the album
+changes. Nothing is uploaded. Without the helper, Options doesn't offer the
+Photos source.
+
+For local testing, `make install-helper` builds the helper, copies it to
+`/Applications`, and opens it.
 
 To build a zip you can share with other Macs, run `make dist` — see
 [DISTRIBUTING.md](DISTRIBUTING.md) for signing/notarization details and what

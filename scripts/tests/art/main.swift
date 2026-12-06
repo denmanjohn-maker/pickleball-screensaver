@@ -271,6 +271,9 @@ for n in 0..<216000 {
 check(impactCount > 1000 && gamesSeen > 0, "Long artwork check did not cover games and many shots")
 
 _ = NSApplication.shared
+// Lay out the fullest sheet: with the Pickleball Photos helper installed, the
+// Photos album source and its button row are shown too.
+PhotosBridge.isHelperInstalled = { true }
 let controller = ConfigureSheetController()
 controller.refresh()
 let content = controller.window.contentView!

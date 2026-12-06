@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'PickleballScreensaver/**'
+      - 'PhotosHelper/**'
+      - 'installer/**'
       - 'docs/**'
       - 'scripts/preview/**'
       - 'scripts/tests/**'
@@ -14,6 +16,8 @@ on:
     branches: [main]
     paths:
       - 'PickleballScreensaver/**'
+      - 'PhotosHelper/**'
+      - 'installer/**'
       - 'docs/**'
       - 'scripts/preview/**'
       - 'scripts/tests/**'
@@ -34,3 +38,13 @@ jobs:
         run: make test
       - name: Build universal screensaver
         run: make
+      - name: Build the installer with the Pickleball Photos helper
+        run: |
+          make pkg
+          # A product archive has no single payload, so expand it and check each component.
+          pkgutil --expand-full PickleballScreensaver-*.pkg "$RUNNER_TEMP/expanded"
+          grep -F 'choice id="photos-helper"' "$RUNNER_TEMP/expanded/Distribution"
+          test -x "$RUNNER_TEMP/expanded/PickleballPhotos-component.pkg/Payload/Applications/Pickleball Photos.app/Contents/MacOS/Pickleball Photos"
+          test -x "$RUNNER_TEMP/expanded/PickleballPhotos-component.pkg/Scripts/postinstall"
+          test -f "$RUNNER_TEMP/expanded/PickleballScreensaver-component.pkg/Payload/Library/Screen Savers/PickleballScreensaver.saver/Contents/MacOS/PickleballScreensaver"
+          codesign -d --entitlements - "build/Pickleball Photos.app" 2>&1 | grep -F photos-library
