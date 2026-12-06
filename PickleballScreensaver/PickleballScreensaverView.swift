@@ -443,6 +443,9 @@ class PickleballScreensaverView: ScreenSaverView {
         weatherProvider?.updateIfNeeded()
         tournamentProvider?.updateIfNeeded()
         pictureProvider?.updateIfNeeded()
+        if pictureProvider?.takeClearRequest() == true {
+            reveal.clearPhotoSource()
+        }
         if pictureProvider?.sourceUnavailable == true {
             reveal.clearPhotoSource()
             pictureProvider = nil

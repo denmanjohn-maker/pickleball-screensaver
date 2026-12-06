@@ -222,9 +222,12 @@ final class AlbumExporter {
         }
     }
 
-    /// Stable, opaque name: a hash of the asset ID, so filenames reveal nothing about the photo.
+    /// Opaque name: a hash of the asset ID and its last edit, so filenames reveal
+    /// nothing about the photo and an edited photo (crop, rotation) is exported
+    /// again. The old copy drops out of the manifest and is deleted.
     static func fileName(for asset: PHAsset) -> String {
-        let digest = SHA256.hash(data: Data(asset.localIdentifier.utf8))
+        let edited = asset.modificationDate.map { String($0.timeIntervalSinceReferenceDate) } ?? ""
+        let digest = SHA256.hash(data: Data("\(asset.localIdentifier)|\(edited)".utf8))
         return digest.prefix(16).map { String(format: "%02x", $0) }.joined() + ".jpg"
     }
 }

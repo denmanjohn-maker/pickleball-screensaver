@@ -361,7 +361,7 @@ func checkPhotosBridge() {
     var ready = manifest
     ready.files = ["a.jpg"]
     try? ready.encoded()?.write(to: directory.appendingPathComponent(PhotosBridge.manifestFileName))
-    let reloaded = HelperPictureProvider(directory: directory)
+    let reloaded = HelperPictureProvider(directory: directory, pollInterval: 0)
     var image: CGImage?
     spinMainRunLoop(until: {
         reloaded.updateIfNeeded()
@@ -369,6 +369,20 @@ func checkPhotosBridge() {
         return image != nil
     })
     check(image != nil, "Helper provider did not deliver an exported album image")
+    check(!reloaded.takeClearRequest(), "Helper provider asked to clear a valid album")
+
+    // The album is deleted in Photos: photos already shown must be dropped,
+    // and the provider keeps polling so a newly chosen album can appear.
+    var missing = ready
+    missing.generation += 1
+    missing.status = .albumMissing
+    missing.files = []
+    try? missing.encoded()?.write(to: directory.appendingPathComponent(PhotosBridge.manifestFileName))
+    reloaded.updateIfNeeded()
+    check(reloaded.takeClearRequest(), "Removed album photos were not cleared")
+    check(!reloaded.takeClearRequest(), "Clear request must fire once")
+    check(!reloaded.sourceUnavailable && reloaded.takeNext() == nil,
+          "Helper provider must wait for a new album after one is removed")
 }
 
 if !failures.isEmpty {

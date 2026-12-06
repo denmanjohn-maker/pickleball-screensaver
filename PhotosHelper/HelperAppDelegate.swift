@@ -103,6 +103,8 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     }
 
     private func sync() {
+        // Access may have been granted in System Settings since launch.
+        startObservingIfAuthorized()
         syncing = true
         if AlbumExporter.isAuthorized(), albumIdentifier != nil { statusText = "Syncing…" }
         exporter.sync(albumIdentifier: albumIdentifier) { [weak self] outcome in

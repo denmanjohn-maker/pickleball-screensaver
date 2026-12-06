@@ -140,18 +140,29 @@ final class FolderPictureProvider: PictureProviding {
 /// Photos album images exported by the Pickleball Photos helper. Re-reads the
 /// manifest at most once a minute and switches to the new set when the helper
 /// re-syncs. It never reports itself unavailable, so an album chosen later
-/// (or after a helper restart) still appears without reopening Options.
+/// (or after a helper restart) still appears without reopening Options. When
+/// the album goes away or changes, it asks the view to drop photos already shown.
 final class HelperPictureProvider: PictureProviding {
     static let manifestPollInterval: TimeInterval = 60
 
     let sourceUnavailable = false
     private let directory: URL
+    private let pollInterval: TimeInterval
     private var generation: Int?
+    private var albumIdentifier: String?
     private var inner: FolderPictureProvider?
     private var nextManifestCheck: TimeInterval = 0
+    private var clearRequested = false
 
-    init(directory: URL = PhotosBridge.bridgeDirectory()) {
+    init(directory: URL = PhotosBridge.bridgeDirectory(),
+         pollInterval: TimeInterval = HelperPictureProvider.manifestPollInterval) {
         self.directory = directory
+        self.pollInterval = pollInterval
+    }
+
+    func takeClearRequest() -> Bool {
+        defer { clearRequested = false }
+        return clearRequested
     }
 
     func takeNext() -> CGImage? {
@@ -161,7 +172,7 @@ final class HelperPictureProvider: PictureProviding {
     func updateIfNeeded() {
         let now = Date().timeIntervalSinceReferenceDate
         if now >= nextManifestCheck {
-            nextManifestCheck = now + Self.manifestPollInterval
+            nextManifestCheck = now + pollInterval
             reloadManifest()
         }
         inner?.updateIfNeeded()
@@ -170,12 +181,17 @@ final class HelperPictureProvider: PictureProviding {
     private func reloadManifest() {
         guard let manifest = PhotosBridge.loadManifest(from: directory),
               manifest.status == .ok, !manifest.files.isEmpty else {
+            // Album removed, emptied, or access revoked: stop showing its photos.
+            if inner != nil { clearRequested = true }
             generation = nil
+            albumIdentifier = nil
             inner = nil
             return
         }
         guard manifest.generation != generation else { return }
+        if inner != nil && manifest.albumIdentifier != albumIdentifier { clearRequested = true }
         generation = manifest.generation
+        albumIdentifier = manifest.albumIdentifier
         inner = FolderPictureProvider(directory: directory, allowedFiles: manifest.files)
     }
 }

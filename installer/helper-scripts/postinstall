@@ -11,7 +11,8 @@ if [[ -z "$user" || "$user" == root || "$user" == loginwindow || "$user" == _mbs
 fi
 uid=$(/usr/bin/id -u "$user" 2>/dev/null) || exit 0
 
-# Quit a running copy so the newly installed version is the one that opens.
-/usr/bin/pkill -x "Pickleball Photos" 2>/dev/null && /bin/sleep 1
+# Quit this user's running copy so the newly installed version is the one that
+# opens. Other logged-in users keep theirs; it updates at their next launch.
+/usr/bin/pkill -x -U "$uid" "Pickleball Photos" 2>/dev/null && /bin/sleep 1
 /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$user" /usr/bin/open "$app" || true
 exit 0

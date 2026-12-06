@@ -301,6 +301,13 @@ protocol PictureProviding: AnyObject {
     var sourceUnavailable: Bool { get }
     func takeNext() -> CGImage?
     func updateIfNeeded()
+    /// True once after the provider's images stopped being valid (for example
+    /// the Photos album was removed), so the view drops photos already shown or queued.
+    func takeClearRequest() -> Bool
+}
+
+extension PictureProviding {
+    func takeClearRequest() -> Bool { false }
 }
 
 final class PictureProvider: PictureProviding {
