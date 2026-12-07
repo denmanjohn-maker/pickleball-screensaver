@@ -63,6 +63,11 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
 - `--frame=N` — write only sampled frame N
 - `--sample-every=N` — write every Nth display step (default 2 at 60 fps)
 - `--fps=N` — display cadence, 4–240 fps; the simulation always runs at 120 Hz
+- `--bench` / `--bench-all` — time `step()` and `draw()` per display step (no PNGs) and
+  print mean / p95 / max ms, for one appearance or every appearance. Use
+  `--size=3840x2160` for a 4K TV and build with `-O -whole-module-optimization` as
+  `make` does; CI prints this table (informational) on every PR.
+- `--render-scale=N` — bench only: draw into a bitmap N× the view size (0.25–4)
 
 Seeded previews disable ambient ghosts and use a fixed date, UTC time zone,
 Gregorian calendar, and `en_US_POSIX` locale for the clock and daily drill,
@@ -97,7 +102,25 @@ Floor crossings use analytic flight times. Read-only `lastContact`,
 `contactCount`, and per-display-step `frameEvents` expose exact impacts and
 live floor bounces without parsing logs.
 
-**Rendering** — all drawing is done with CoreGraphics in `drawRect`. The view
+**Rendering** — all drawing is done with CoreGraphics. A frame is a cached
+static background plus a sky pass (holiday sky, weather, ghosts), a scene pass
+(court, net, ball, paddles, effects) and an overlay pass (rail cards, scoreboard,
+clock, scanlines). In a window the view composites them as Core Animation layers
+(`setUpLayers`): base and overlays are `contents` images that change only when
+their cache key does, and only the sky and scene layers redraw each frame. The
+preview harness and tests have no window and draw all passes into one context in
+`draw(_:)`, through the same caches. `RenderCache.swift` holds the offscreen
+bitmap helpers, `ImageSlot` (one cached image per key; `settle` draws directly
+while the key changes every frame, as during spins and lob zooms), and
+`FrameGovernor`, which lowers the sky/scene `contentsScale` in steps (1.0 → 0.5 of
+backing, never below 1080 rows) only while the measured draw time or frame
+interval misses 60 fps, and restores it when there is headroom.
+`RenderSettings` (`RenderQuality` = `adaptive`|`full`, hidden `ShowFrameStats`)
+pins full resolution or shows a frame-time readout. The court surface, court
+lines and net are cached by the projection key; the court's drop shadow, the
+paddles' shadows, the Halloween moon and Christmas bulb halos are pre-blurred
+sprites instead of live `setShadow` blurs. Keep new per-frame work out of
+`setShadow`/transparency layers, and add static content to a cache slot. The view
 renders a perspective-projected pickleball court with animated paddles, a
 scoreboard, and a left-rail widget stack. The clock and TEAM A/B labels use Monoton, the
 download page's brand face: `BrandFont.swift` registers the bundled

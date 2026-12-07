@@ -129,8 +129,12 @@ private struct TournamentsPage: Decodable {
 final class TournamentProvider {
     let settings: TournamentSettings
     private let weatherSettings: WeatherSettings
-    private(set) var snapshot: TournamentSnapshot?
-    private(set) var unsupportedRegion: (metroName: String, metroState: String, distanceMiles: Double)?
+    private(set) var snapshot: TournamentSnapshot? { didSet { revision &+= 1 } }
+    private(set) var unsupportedRegion: (metroName: String, metroState: String, distanceMiles: Double)? {
+        didSet { revision &+= 1 }
+    }
+    /// Bumped whenever the card's content changes, so the view can cache it.
+    private(set) var revision = 0
     private var nextFetch: TimeInterval = 0
     private var inFlight = false
 

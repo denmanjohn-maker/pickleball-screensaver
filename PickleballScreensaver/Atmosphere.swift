@@ -62,33 +62,45 @@ struct AtmosphereState: Equatable {
         drawCondition(in: context, rect: rect, time: animate ? time : 0)
     }
 
-    private func drawPeriod(in context: CGContext, rect: CGRect) {
-        let color: CGColor
-        let locations: [CGFloat] = [0, 1]
-        switch period {
-        case .dawn:
-            color = CGColor(red: 1.0, green: 0.48, blue: 0.20, alpha: 0.13)
-        case .day:
-            color = CGColor(red: 0.36, green: 0.76, blue: 1.0, alpha: 0.035)
-        case .dusk:
-            color = CGColor(red: 0.54, green: 0.22, blue: 0.60, alpha: 0.17)
-        case .night:
-            color = CGColor(red: 0.02, green: 0.05, blue: 0.18, alpha: 0.22)
+    /// One time-of-day gradient per period, built once instead of every frame.
+    private static let periodGradients: [AtmospherePeriod: CGGradient] = {
+        var gradients: [AtmospherePeriod: CGGradient] = [:]
+        let space = CGColorSpaceCreateDeviceRGB()
+        for period in [AtmospherePeriod.dawn, .day, .dusk, .night] {
+            let color: CGColor
+            switch period {
+            case .dawn:
+                color = CGColor(red: 1.0, green: 0.48, blue: 0.20, alpha: 0.13)
+            case .day:
+                color = CGColor(red: 0.36, green: 0.76, blue: 1.0, alpha: 0.035)
+            case .dusk:
+                color = CGColor(red: 0.54, green: 0.22, blue: 0.60, alpha: 0.17)
+            case .night:
+                color = CGColor(red: 0.02, green: 0.05, blue: 0.18, alpha: 0.22)
+            }
+            let clear = color.copy(alpha: 0)!
+            gradients[period] = CGGradient(colorsSpace: space, colors: [clear, color] as CFArray,
+                                           locations: [0, 1])
         }
-        let clear = color.copy(alpha: 0)!
-        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                     colors: [clear, color] as CFArray,
-                                     locations: locations) {
-            context.drawLinearGradient(
-                gradient,
-                start: CGPoint(x: rect.midX, y: rect.maxY),
-                end: CGPoint(x: rect.midX, y: rect.minY),
-                options: []
-            )
-        }
+        return gradients
+    }()
+
+    /// The static time-of-day wash. It never moves, so the view bakes it into
+    /// the cached background when nothing animated is drawn beneath it.
+    func drawPeriod(in context: CGContext, rect: CGRect) {
+        guard let gradient = Self.periodGradients[period] else { return }
+        context.drawLinearGradient(
+            gradient,
+            start: CGPoint(x: rect.midX, y: rect.maxY),
+            end: CGPoint(x: rect.midX, y: rect.minY),
+            options: []
+        )
     }
 
-    private func drawCondition(in context: CGContext, rect: CGRect, time: CGFloat) {
+    /// True when `drawCondition` draws anything (clouds, fog, rain, snow).
+    var hasCondition: Bool { condition != .clear }
+
+    func drawCondition(in context: CGContext, rect: CGRect, time: CGFloat) {
         switch condition {
         case .clear:
             break
