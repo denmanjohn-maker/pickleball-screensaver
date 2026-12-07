@@ -250,6 +250,7 @@ if bench {
             view.applyAppearance(preset)
             view.clearAppearanceRotation()
             view.reseed(seedValue)
+            view.resetCamera()
         }
         var clock = startClock
         var drawTimes: [Double] = [], stepTimes: [Double] = []

@@ -170,8 +170,12 @@ struct FrameGovernor {
         if level > deepest { level = deepest; lastChange = now; return true }
         guard !pinnedFull else { return false }
 
-        let over = renderMs > budgetMs * 0.70 || intervalMs > budgetMs * 1.25
-        let under = renderMs < budgetMs * 0.40 && intervalMs < budgetMs * 1.10
+        // Step down only when frames are being missed, or the drawing alone
+        // nearly fills the frame budget: a Mac holding 60 fps keeps full
+        // resolution. Step up only with room for the biggest level change
+        // (0.5 -> 0.67 is 1.8x the pixels; 0.45 x 1.8 stays under 0.9).
+        let over = intervalMs > budgetMs * 1.15 || renderMs > budgetMs * 0.90
+        let under = renderMs < budgetMs * 0.45 && intervalMs < budgetMs * 1.08
         overSince = over ? (overSince ?? now) : nil
         underSince = under ? (underSince ?? now) : nil
         guard now - lastChange >= 3 else { return false }

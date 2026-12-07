@@ -516,6 +516,13 @@ for _ in 0..<1200 {  // 20 s of fast 60 fps frames
     clock += 1.0 / 60
 }
 check(governor.level < lowered, "Fast frames did not restore the render scale")
+var steady = FrameGovernor()
+for _ in 0..<600 {   // 10 s of 12 ms draws that still make every 60 fps frame
+    steady.record(drawMs: 12)
+    _ = steady.tick(now: clock, pixelRows: 2160)
+    clock += 1.0 / 60
+}
+check(steady.level == 0, "A Mac holding 60 fps lost full resolution")
 var pinned = FrameGovernor()
 pinned.pinnedFull = true
 for _ in 0..<600 {

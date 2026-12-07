@@ -221,6 +221,17 @@ class PickleballScreensaverView: ScreenSaverView {
     private var cameraScaleTarget: CGFloat = 1
     private var lastMinuteMark = -1       // -1 = unseeded (minute 0 is a real value in the harness)
 
+    /// Returns the camera to its launch state: no spin in progress, no lob
+    /// zoom, and the next minute boundary seen as launch (no spin). The
+    /// benchmark calls this so every appearance measures the same camera path.
+    func resetCamera() {
+        spinT = -1
+        courtYaw = 0
+        cameraScale = 1
+        cameraScaleTarget = 1
+        lastMinuteMark = -1
+    }
+
     // Ambient wallpaper ghosts (paddle spins, ball rolls by at random times)
     private var ghosts: [Ghost] = []
     private var ghostSpawnTimer: CGFloat = .random(in: 3...8)
@@ -779,6 +790,9 @@ class PickleballScreensaverView: ScreenSaverView {
         let railArea = CGRect(x: 0, y: 0, width: min(rect.width, rail.x + rail.width + rail.pad * 3),
                               height: rect.height)
         let drill = currentDrill()
+        // The tournament card sits below the weather card, so its rows move
+        // when weather arrives; both images use the same top.
+        let tournamentTop = tournamentsTop(rect, rail)
         if weatherProvider?.snapshot != nil || tournamentProvider != nil || drill != nil {
             let key = common + "|w\(weatherProvider?.revision ?? -1)|t\(tournamentProvider?.revision ?? -1)"
                 + "|d\(drill?.name ?? "-")"
@@ -786,7 +800,7 @@ class PickleballScreensaverView: ScreenSaverView {
                 RenderCache.render(railArea, scale: scale) { ctx in
                     _ = self.drawWeather(ctx: ctx, rect: rect, rail: rail, top: rect.height * 0.95)
                     _ = self.drawTournaments(ctx: ctx, rect: rect, rail: rail,
-                                             top: self.tournamentsTop(rect, rail), part: .chrome)
+                                             top: tournamentTop, part: .chrome)
                     if let drill { self.drawDrill(ctx: ctx, rect: rect, rail: rail, bottom: rect.height * 0.05,
                                                   drill: drill) }
                 }
@@ -799,11 +813,11 @@ class PickleballScreensaverView: ScreenSaverView {
         if let provider = tournamentProvider, provider.unsupportedRegion == nil,
            let snap = provider.snapshot, !snap.entries.isEmpty {
             let numPages = Int(ceil(Double(snap.entries.count) / Double(Self.tournamentsPerPage)))
-            let key = common + "|t\(provider.revision)|p\(tournamentPageIndex % numPages)"
+            let key = common + "|t\(provider.revision)|p\(tournamentPageIndex % numPages)|y\(tournamentTop)"
             if let image = tournamentRowsSlot.image(for: key, make: {
                 RenderCache.render(railArea, scale: scale) { ctx in
                     _ = self.drawTournaments(ctx: ctx, rect: rect, rail: rail,
-                                             top: self.tournamentsTop(rect, rail), part: .rows)
+                                             top: tournamentTop, part: .rows)
                 }
             }) {
                 items.append(OverlayItem(id: "tournament-rows", image: image,
