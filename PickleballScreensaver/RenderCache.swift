@@ -1,0 +1,218 @@
+import AppKit
+import QuartzCore
+
+// MARK: - Render caches
+// Most of the frame changes far less often than the 60 fps display: the
+// wallpaper, the court, its lines and the net hold still between turntable
+// spins, and the widget cards change at most once a minute. Each is drawn once
+// into an offscreen bitmap at device scale and then blitted (or handed to a
+// Core Animation layer), instead of being rasterized again every frame.
+
+/// An offscreen bitmap and the view-space rect it covers.
+struct CachedImage {
+    let image: CGImage
+    let rect: CGRect
+    let scale: CGFloat
+}
+
+enum RenderCache {
+    static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    /// Device pixels per view point for `ctx` (1 in the preview harness, the
+    /// backing or reduced render scale inside a layer).
+    static func deviceScale(of ctx: CGContext) -> CGFloat {
+        let t = ctx.userSpaceToDeviceSpaceTransform
+        return max(0.05, hypot(t.a, t.b))
+    }
+
+    /// Draws `body` into a transparent bitmap covering `rect` (view points) at
+    /// `scale` pixels per point. The closure draws in view coordinates, and an
+    /// AppKit graphics context is current so text and symbols draw too.
+    static func render(_ rect: CGRect, scale: CGFloat, _ body: (CGContext) -> Void) -> CachedImage? {
+        let r = rect.integral
+        let w = Int(ceil(r.width * scale)), h = Int(ceil(r.height * scale))
+        guard w > 0, h > 0, w <= 16_384, h <= 16_384,
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -r.minX, y: -r.minY)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        body(ctx)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let image = ctx.makeImage() else { return nil }
+        return CachedImage(image: image,
+                           rect: CGRect(x: r.minX, y: r.minY,
+                                        width: CGFloat(w) / scale, height: CGFloat(h) / scale),
+                           scale: scale)
+    }
+
+    /// Renders only the soft shadow that `shape` would cast, without the shape:
+    /// the shape is drawn far outside the bitmap and the shadow offset brings
+    /// its shadow back in. `offset` and `blur` are in view points, like
+    /// `CGContext.setShadow` in a view. Drawing the result at a fraction of
+    /// device scale costs a fraction of a full-resolution blur and is visually
+    /// the same, because the blur removes the detail the lower resolution loses.
+    static func shadow(of shape: CGPath, offset: CGSize, blur: CGFloat, color: CGColor,
+                       scale: CGFloat) -> CachedImage? {
+        let box = shape.boundingBoxOfPath
+        let margin = blur * 1.5 + 2
+        let area = box.offsetBy(dx: offset.width, dy: offset.height).insetBy(dx: -margin, dy: -margin)
+        let shift = area.width + box.width + margin * 4
+        return render(area, scale: scale) { ctx in
+            // Shadow parameters are in the bitmap's base (pixel) space.
+            ctx.setShadow(offset: CGSize(width: (offset.width - shift) * scale, height: offset.height * scale),
+                          blur: blur * scale, color: color)
+            ctx.translateBy(x: shift, y: 0)
+            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+            ctx.addPath(shape)
+            ctx.fillPath()
+        }
+    }
+
+    static func draw(_ cached: CachedImage, in ctx: CGContext, alpha: CGFloat = 1) {
+        guard alpha > 0 else { return }
+        if alpha < 1 {
+            ctx.saveGState()
+            ctx.setAlpha(alpha)
+            ctx.draw(cached.image, in: cached.rect)
+            ctx.restoreGState()
+        } else {
+            ctx.draw(cached.image, in: cached.rect)
+        }
+    }
+}
+
+/// One cached image and the key it was drawn for. A class, so a slot stored on
+/// the view can be filled from a closure that also reads the view.
+final class ImageSlot<Key: Equatable> {
+    private var key: Key?
+    private var cached: CachedImage?
+    private var lastRequested: Key?
+    private var lastRequestChanged = false
+
+    /// The image for `key`, drawn by `make` when the key changed. With
+    /// `settle`, a key that changed on this request and the one before returns
+    /// nil so the caller draws directly: while the camera spins or zooms the key
+    /// changes every frame, and caching would only add a copy. A single change
+    /// (the first frame, a resize, a new appearance) is cached at once, so a
+    /// still scene draws the same pixels on every frame.
+    func image(for key: Key, settle: Bool = false, make: () -> CachedImage?) -> CachedImage? {
+        let changed = lastRequested != nil && lastRequested != key
+        defer {
+            lastRequested = key
+            lastRequestChanged = changed
+        }
+        if let cached, self.key == key { return cached }
+        if settle && changed && lastRequestChanged { return nil }
+        cached = make()
+        self.key = key
+        return cached
+    }
+
+    func clear() {
+        key = nil
+        cached = nil
+        lastRequested = nil
+        lastRequestChanged = false
+    }
+}
+
+// MARK: - Adaptive render scale
+
+/// Watches how long the per-frame drawing takes and how often frames arrive,
+/// and picks the resolution of the moving scene. Every session starts at full
+/// resolution; a Mac that keeps up never leaves it, and one that can't (for
+/// example an older Mac driving a 4K TV) steps down until it holds 60 fps.
+struct FrameGovernor {
+    /// Fractions of the display's backing scale.
+    static let levels: [CGFloat] = [1.0, 0.85, 0.75, 0.67, 0.5]
+    /// Never draw the scene with fewer than this many pixel rows.
+    static let minimumRows: CGFloat = 1080
+
+    private(set) var level = 0
+    private(set) var renderMs: Double = 0      // moving average of the draw passes
+    private(set) var intervalMs: Double = 1000.0 / 60
+    var budgetMs: Double = 1000.0 / 60
+    var pinnedFull = false {
+        didSet { if pinnedFull { level = 0 } }
+    }
+    private var overSince: Double?
+    private var underSince: Double?
+    private var lastChange: Double = -.infinity
+    private var lastFrame: Double?
+
+    var fraction: CGFloat { Self.levels[level] }
+
+    /// The lowest level allowed for a scene `pixelRows` tall at full scale.
+    static func deepestLevel(pixelRows: CGFloat) -> Int {
+        var deepest = 0
+        for (i, f) in levels.enumerated() where pixelRows * f >= minimumRows - 0.5 { deepest = i }
+        return deepest
+    }
+
+    /// Records the drawing time of one frame. `now` is in seconds.
+    mutating func record(drawMs: Double) {
+        renderMs += (drawMs - renderMs) * 0.1
+    }
+
+    /// Records a frame tick and returns true when the level changed.
+    mutating func tick(now: Double, pixelRows: CGFloat) -> Bool {
+        if let lastFrame {
+            // Ignore long gaps (sleep, the saver being hidden) so one stall
+            // doesn't read as a slow Mac.
+            let gap = (now - lastFrame) * 1000
+            if gap < 250 { intervalMs += (gap - intervalMs) * 0.1 }
+        }
+        lastFrame = now
+        let deepest = pinnedFull ? 0 : Self.deepestLevel(pixelRows: pixelRows)
+        if level > deepest { level = deepest; lastChange = now; return true }
+        guard !pinnedFull else { return false }
+
+        // Step down only when frames are being missed, or the drawing alone
+        // nearly fills the frame budget: a Mac holding 60 fps keeps full
+        // resolution. Step up only with room for the biggest level change
+        // (0.5 -> 0.67 is 1.8x the pixels; 0.45 x 1.8 stays under 0.9).
+        let over = intervalMs > budgetMs * 1.15 || renderMs > budgetMs * 0.90
+        let under = renderMs < budgetMs * 0.45 && intervalMs < budgetMs * 1.08
+        overSince = over ? (overSince ?? now) : nil
+        underSince = under ? (underSince ?? now) : nil
+        guard now - lastChange >= 3 else { return false }
+        if let since = overSince, now - since >= 1, level < deepest {
+            level += 1
+        } else if let since = underSince, now - since >= 5, level > 0 {
+            level -= 1
+        } else {
+            return false
+        }
+        lastChange = now
+        overSince = nil
+        underSince = nil
+        return true
+    }
+}
+
+/// Draws a Core Animation layer with a closure. Implicit animations are off:
+/// every property change is a new frame, not a transition.
+final class LayerPainter: NSObject, CALayerDelegate {
+    var paint: ((CGContext) -> Void)?
+
+    func draw(_ layer: CALayer, in ctx: CGContext) {
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        paint?(ctx)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    func action(for layer: CALayer, forKey event: String) -> CAAction? { NSNull() }
+}
+
+extension CALayer {
+    /// Turns off the implicit animations Core Animation adds to property changes.
+    func disableImplicitAnimations() {
+        actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(),
+                   "frame": NSNull(), "opacity": NSNull(), "hidden": NSNull(),
+                   "contentsScale": NSNull(), "sublayers": NSNull()]
+    }
+}

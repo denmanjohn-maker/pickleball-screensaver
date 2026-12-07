@@ -33,6 +33,11 @@
 //   --frame=N      write only the Nth sampled frame
 //   --sample-every=N  write every Nth simulation step (default every 2 at 60 fps)
 //   --fps=N        simulation/display cadence (default 60; engine stays at 120 Hz)
+//   --bench        time step() and draw() for every display step (no PNGs written) and
+//                  print mean / p95 / max milliseconds; use --size=3840x2160 for a 4K TV
+//   --bench-all    the same for every appearance (Holiday Auto excluded), one row each
+//   --render-scale=N  bench only: draw into a bitmap N times the view size (0.25–4),
+//                  e.g. 2 for a Retina backing store or 0.5 for a reduced-resolution pass
 import AppKit
 
 let args = CommandLine.arguments
@@ -56,6 +61,15 @@ guard seconds.isFinite, seconds > 0, startClock.isFinite, startClock >= 0 else {
     fatalError("seconds must be positive and startClock must be nonnegative")
 }
 let simOnly = args.contains("--sim-only")
+let benchAll = args.contains("--bench-all")
+let bench = benchAll || args.contains("--bench")
+var renderScale: CGFloat = 1
+if let value = flagValue("render-scale") {
+    guard let scale = Double(value), scale.isFinite, (0.25...4).contains(scale) else {
+        usageError("--render-scale must be between 0.25 and 4")
+    }
+    renderScale = CGFloat(scale)
+}
 let wantStats = args.contains("--stats")
 let fps = positiveInt("fps", fallback: 60)
 guard (4...240).contains(fps) else { fatalError("--fps must be between 4 and 240") }
@@ -76,7 +90,7 @@ if let value = flagValue("frame") {
 }
 
 let outURL = URL(fileURLWithPath: outDir, isDirectory: true)
-if !simOnly {
+if !simOnly && !bench {
     do {
         try FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
     } catch {
@@ -194,9 +208,11 @@ if wantStats {
 // Flags that change per-player rolls (--lefty) need a reseed to take effect
 // immediately, so an unseeded run still gets a fresh (entropy) reseed.
 var seeded = false
+var seedValue: UInt64 = 42
 for a in args where a.hasPrefix("--seed=") {
     guard let s = UInt64(a.dropFirst("--seed=".count)) else { fatalError("bad \(a)") }
     view.reseed(s)
+    seedValue = s
     seeded = true
 }
 if !seeded && args.contains("--lefty") {
@@ -204,6 +220,64 @@ if !seeded && args.contains("--lefty") {
 }
 if seeded { view.ambientEnabled = false }
 if seeded && dateBase == nil { dateBase = 1_791_014_400 }
+
+// Benchmark: time the simulation step and the full-frame draw separately.
+// The bitmap is reused so allocation doesn't count against the draw.
+if bench {
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let pxW = Int((CGFloat(width) * renderScale).rounded()), pxH = Int((CGFloat(height) * renderScale).rounded())
+    guard let ctx = CGContext(data: nil, width: pxW, height: pxH, bitsPerComponent: 8,
+                              bytesPerRow: 0, space: space,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+        fatalError("failed to create bitmap context")
+    }
+    ctx.scaleBy(x: renderScale, y: renderScale)
+    func ms(_ ns: UInt64) -> Double { Double(ns) / 1_000_000 }
+    func stats(_ values: [Double]) -> (mean: Double, p95: Double, max: Double) {
+        let sorted = values.sorted()
+        let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+        return (values.reduce(0, +) / Double(values.count), p95, sorted.last ?? 0)
+    }
+    let presets: [AppearancePreset?] = benchAll
+        ? AppearancePreset.allCases.filter { $0 != .holidayAuto } : [nil]
+    print("bench \(width)x\(height) @\(renderScale)x (\(pxW)x\(pxH) px), \(frames) frames from clock \(startClock)")
+    func pad(_ text: String, _ n: Int) -> String {
+        text.count >= n ? text : text + String(repeating: " ", count: n - text.count)
+    }
+    print(pad("appearance", 22) + "   draw ms       p95       max   step ms     fps |   base    sky  scene  overlay")
+    for preset in presets {
+        if let preset {
+            view.applyAppearance(preset)
+            view.clearAppearanceRotation()
+            view.reseed(seedValue)
+            view.resetCamera()
+        }
+        var clock = startClock
+        var drawTimes: [Double] = [], stepTimes: [Double] = []
+        drawTimes.reserveCapacity(frames); stepTimes.reserveCapacity(frames)
+        var passTotals = [Double](repeating: 0, count: 4)
+        for _ in 0..<frames {
+            clock += 1.0 / Double(fps)
+            if let dateBase { view.previewDate = Date(timeIntervalSince1970: dateBase + clock) }
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            view.step(now: clock, dt: 1 / CGFloat(fps))
+            let t1 = DispatchTime.now().uptimeNanoseconds
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            view.draw(view.bounds)
+            NSGraphicsContext.current = nil
+            let t2 = DispatchTime.now().uptimeNanoseconds
+            stepTimes.append(ms(t1 - t0)); drawTimes.append(ms(t2 - t1))
+            for (i, v) in view.lastPassMs.enumerated() { passTotals[i] += v }
+        }
+        let d = stats(drawTimes), st = stats(stepTimes)
+        let name = (preset ?? view.appearancePreset).rawValue
+        let passes = passTotals.map { $0 / Double(frames) }
+        print(pad(name, 22) + String(format: " %9.2f %9.2f %9.2f %9.3f %7.0f | %6.2f %6.2f %6.2f %8.2f",
+                                     d.mean, d.p95, d.max, st.mean, 1000 / max(0.001, d.mean + st.mean),
+                                     passes[0], passes[1], passes[2], passes[3]))
+    }
+    exit(0)
+}
 
 var now = startClock
 var written = 0

@@ -67,6 +67,7 @@ $(BUILD_DIR)/%/PickleballScreensaver: $(SOURCES)
 		-target "$*-apple-macos14.0" \
 		-framework Cocoa \
 		-framework ScreenSaver \
+		-O -whole-module-optimization \
 		-module-name PickleballScreensaver \
 		$(SOURCES) \
 		-emit-library \

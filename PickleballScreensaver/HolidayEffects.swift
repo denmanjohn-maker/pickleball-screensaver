@@ -212,6 +212,11 @@ final class HolidayEffects {
 
     // MARK: Palette helpers
 
+    private static let bulbColors = [
+        CGColor(red: 1, green: 0.15, blue: 0.15, alpha: 1), CGColor(red: 0.2, green: 1, blue: 0.35, alpha: 1),
+        CGColor(red: 1, green: 0.82, blue: 0.2, alpha: 1), CGColor(red: 0.3, green: 0.6, blue: 1, alpha: 1),
+    ]
+
     private func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor {
         CGColor(red: r, green: g, blue: b, alpha: a)
     }
@@ -320,26 +325,33 @@ final class HolidayEffects {
             }
         case .halloween:
             drawStars(ctx, count: 40, pt: pt, scale: h)
-            // Harvest moon with a halo and craters
+            // Harvest moon with a halo and craters. It never moves, so the
+            // glow (a wide blur) is drawn once and reused.
             let moon = pt(0.84, 0.80), mr = h * 0.085
-            ctx.saveGState()
-            ctx.setShadow(offset: .zero, blur: mr * 1.2, color: rgb(1, 0.85, 0.55, 0.9))
-            ctx.setFillColor(rgb(1, 0.92, 0.70))
-            ctx.fillEllipse(in: CGRect(x: moon.x - mr, y: moon.y - mr, width: mr * 2, height: mr * 2))
-            ctx.restoreGState()
-            ctx.setFillColor(rgb(0.85, 0.72, 0.48, 0.55))
-            for (dx, dy, cr) in [(-0.35, 0.25, 0.18), (0.30, -0.20, 0.24), (0.05, 0.45, 0.10), (-0.10, -0.40, 0.12)] as [(CGFloat, CGFloat, CGFloat)] {
-                ctx.fillEllipse(in: CGRect(x: moon.x + dx * mr - cr * mr, y: moon.y + dy * mr - cr * mr,
-                                           width: cr * mr * 2, height: cr * mr * 2))
+            let scale = RenderCache.deviceScale(of: ctx)
+            let moonArea = CGRect(x: moon.x - mr * 3.2, y: moon.y - mr * 3.2, width: mr * 6.4, height: mr * 6.4)
+            if let sprite = moonSlot.image(for: MoonKey(area: moonArea, scale: scale), make: {
+                RenderCache.render(moonArea, scale: scale) { self.drawMoon($0, center: moon, radius: mr) }
+            }) {
+                RenderCache.draw(sprite, in: ctx)
+            } else {
+                drawMoon(ctx, center: moon, radius: mr)
             }
             for p in sky { drawBat(ctx, center: pt(p.x, p.y + sin(time * 2 + p.phase) * 0.01),
                                    size: p.size * h, flap: sin(time * 11 + p.phase), facingRight: p.vx > 0) }
-            // Low green fog along the floor
-            if let fog = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                                    colors: [rgb(0.40, 1, 0.45, 0.16), rgb(0.40, 1, 0.45, 0)] as CFArray,
-                                    locations: [0, 1]) {
-                ctx.drawLinearGradient(fog, start: pt(0.5, 0), end: pt(0.5, 0.28 + 0.02 * sin(time * 0.5)), options: [])
+            // Low green fog along the floor, fading out as it rises. Drawn as
+            // flat bands: a full-width gradient costs ~20 ms a frame at 4K,
+            // and 64 steps of at most 0.0025 alpha match its 8-bit output.
+            let fogTop = h * (0.28 + 0.02 * sin(time * 0.5))
+            let bands = 64
+            ctx.setShouldAntialias(false)   // shared band edges, no seams
+            for i in 0..<bands {
+                let y0 = fogTop * CGFloat(i) / CGFloat(bands), y1 = fogTop * CGFloat(i + 1) / CGFloat(bands)
+                let fade = 1 - (CGFloat(i) + 0.5) / CGFloat(bands)
+                ctx.setFillColor(rgb(0.40, 1, 0.45, 0.16 * fade))
+                ctx.fill(CGRect(x: bounds.minX, y: bounds.minY + y0, width: w, height: y1 - y0))
             }
+            ctx.setShouldAntialias(true)
         case .christmas:
             drawStars(ctx, count: 30, pt: pt, scale: h)
             for p in sky {
@@ -352,6 +364,38 @@ final class HolidayEffects {
             drawStars(ctx, count: 50, pt: pt, scale: h)
             for f in fireworks { drawFirework(ctx, f, pt: pt, scale: h) }
         }
+    }
+
+    private struct MoonKey: Equatable { let area: CGRect; let scale: CGFloat }
+    private let moonSlot = ImageSlot<MoonKey>()
+
+    private func drawMoon(_ ctx: CGContext, center moon: CGPoint, radius mr: CGFloat) {
+        ctx.saveGState()
+        ctx.setShadow(offset: .zero, blur: mr * 1.2, color: rgb(1, 0.85, 0.55, 0.9))
+        ctx.setFillColor(rgb(1, 0.92, 0.70))
+        ctx.fillEllipse(in: CGRect(x: moon.x - mr, y: moon.y - mr, width: mr * 2, height: mr * 2))
+        ctx.restoreGState()
+        ctx.setFillColor(rgb(0.85, 0.72, 0.48, 0.55))
+        for (dx, dy, cr) in [(-0.35, 0.25, 0.18), (0.30, -0.20, 0.24), (0.05, 0.45, 0.10), (-0.10, -0.40, 0.12)] as [(CGFloat, CGFloat, CGFloat)] {
+            ctx.fillEllipse(in: CGRect(x: moon.x + dx * mr - cr * mr, y: moon.y + dy * mr - cr * mr,
+                                       width: cr * mr * 2, height: cr * mr * 2))
+        }
+    }
+
+    // Christmas bulb halos: one pre-blurred sprite per color and size, drawn
+    // with the twinkle as its opacity instead of 24 live shadow blurs a frame.
+    private struct BulbKey: Equatable { let color: Int; let radius: CGFloat; let scale: CGFloat }
+    private var bulbGlows: [Int: (key: BulbKey, image: CachedImage)] = [:]
+
+    private func bulbGlow(_ color: Int, base: CGColor, radius r: CGFloat, scale: CGFloat) -> CachedImage? {
+        let key = BulbKey(color: color, radius: r, scale: scale)
+        if let cached = bulbGlows[color], cached.key == key { return cached.image }
+        let bulb = CGPath(ellipseIn: CGRect(x: -r * 0.75, y: -r * 1.1, width: r * 1.5, height: r * 2),
+                          transform: nil)
+        guard let image = RenderCache.shadow(of: bulb, offset: .zero, blur: r * 3, color: base,
+                                             scale: scale) else { return nil }
+        bulbGlows[color] = (key, image)
+        return image
     }
 
     private func drawStars(_ ctx: CGContext, count: Int, pt: (CGFloat, CGFloat) -> CGPoint, scale: CGFloat) {
@@ -424,25 +468,40 @@ final class HolidayEffects {
             ctx.setFillColor(rgb(1, 1, 0.9, 0.35 * (1 - k / 0.25)))
             ctx.fillEllipse(in: CGRect(x: center.x - flash, y: center.y - flash, width: flash * 2, height: flash * 2))
         }
+        // Sparks come in two tints; each tint's streaks and tips go out as one
+        // stroke and one fill (they never overlap, so it looks the same as one
+        // draw call per spark at a fraction of the cost).
+        let streaks = [CGMutablePath(), CGMutablePath()]
+        let tips = [CGMutablePath(), CGMutablePath()]
         for s in 0..<f.sparks {
             let a = CGFloat(s) / CGFloat(f.sparks) * .pi * 2 + CGFloat(f.tint)
             let tip = CGPoint(x: center.x + cos(a) * radius, y: center.y + sin(a) * radius - droop)
             let tail = CGPoint(x: center.x + cos(a) * radius * 0.72, y: center.y + sin(a) * radius * 0.72 - droop * 0.6)
-            let tint = s.isMultiple(of: 3) ? f.tint + 1 : f.tint
-            ctx.setStrokeColor(fireworkColor(tint, 0.9 * fade))
-            ctx.setLineWidth(max(1.2, scale * 0.0045))
-            ctx.move(to: tail)
-            ctx.addLine(to: tip)
-            ctx.strokePath()
+            let group = s.isMultiple(of: 3) ? 1 : 0
+            streaks[group].move(to: tail)
+            streaks[group].addLine(to: tip)
             let twinkle = 0.5 + 0.5 * sin(f.age * 25 + CGFloat(s))
             let r = max(1, scale * 0.0042) * (0.6 + 0.6 * twinkle)
+            tips[group].addEllipse(in: CGRect(x: tip.x - r, y: tip.y - r, width: r * 2, height: r * 2))
+        }
+        ctx.setLineWidth(max(1.2, scale * 0.0045))
+        for group in 0..<2 {
+            let tint = f.tint + group
+            ctx.setStrokeColor(fireworkColor(tint, 0.9 * fade))
+            ctx.addPath(streaks[group])
+            ctx.strokePath()
             ctx.setFillColor(fireworkColor(tint, fade))
-            ctx.fillEllipse(in: CGRect(x: tip.x - r, y: tip.y - r, width: r * 2, height: r * 2))
+            ctx.addPath(tips[group])
+            ctx.fillPath()
         }
         ctx.restoreGState()
     }
 
     // MARK: Court decals (inside the court clip, under the lines)
+
+    /// Only Halloween's court decor moves (the eyes blink); the others are
+    /// drawn into the view's cached court surface.
+    static func courtDecorAnimates(_ holiday: Holiday) -> Bool { holiday == .halloween }
 
     func drawCourtDecor(_ ctx: CGContext, holiday: Holiday, project: (Vec3) -> CGPoint) {
         ctx.saveGState()
@@ -641,18 +700,20 @@ final class HolidayEffects {
                 ctx.addQuadCurve(to: top(b, below: 0.1), control: top((a + b) / 2, below: 0.55))
             }
             ctx.strokePath()
-            let bulbs = [rgb(1, 0.15, 0.15), rgb(0.2, 1, 0.35), rgb(1, 0.82, 0.2), rgb(0.3, 0.6, 1)]
+            let bulbs = Self.bulbColors
+            let r = max(1.2, scale * 0.0055)
+            let deviceScale = RenderCache.deviceScale(of: ctx)
             for i in 0..<n {
                 let wx = -1 + 2 * (CGFloat(i) + 0.5) / CGFloat(n)
                 let c = top(wx, below: 0.42)
                 let glow = 0.55 + 0.45 * sin(time * 2.5 + CGFloat(i) * 1.7)
-                let r = max(1.2, scale * 0.0055)
-                let color = bulbs[i % 4].copy(alpha: 0.35 + 0.65 * glow) ?? bulbs[i % 4]
-                ctx.saveGState()
-                ctx.setShadow(offset: .zero, blur: r * 3 * glow, color: bulbs[i % 4])
-                ctx.setFillColor(color)
+                let alpha = 0.35 + 0.65 * glow
+                if let halo = bulbGlow(i % 4, base: bulbs[i % 4], radius: r, scale: deviceScale) {
+                    RenderCache.draw(CachedImage(image: halo.image, rect: halo.rect.offsetBy(dx: c.x, dy: c.y),
+                                                 scale: halo.scale), in: ctx, alpha: alpha * glow)
+                }
+                ctx.setFillColor(bulbs[i % 4].copy(alpha: alpha) ?? bulbs[i % 4])
                 ctx.fillEllipse(in: CGRect(x: c.x - r * 0.75, y: c.y - r * 1.1, width: r * 1.5, height: r * 2))
-                ctx.restoreGState()
             }
         case .fourthOfJuly:
             // Bunting pennants

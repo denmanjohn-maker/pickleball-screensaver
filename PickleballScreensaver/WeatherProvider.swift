@@ -209,7 +209,9 @@ private struct OpenMeteoResponse: Decodable {
 /// snapshot is only ever replaced, so a network outage keeps the last data.
 final class WeatherProvider {
     let settings: WeatherSettings
-    private(set) var snapshot: WeatherSnapshot?
+    private(set) var snapshot: WeatherSnapshot? { didSet { revision &+= 1 } }
+    /// Bumped whenever `snapshot` is replaced, so the view can cache the card.
+    private(set) var revision = 0
     private var nextFetch: TimeInterval = 0
     private var inFlight = false
 

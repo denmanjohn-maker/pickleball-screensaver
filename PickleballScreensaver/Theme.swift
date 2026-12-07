@@ -148,6 +148,30 @@ struct MotionSettings {
     }
 }
 
+/// Rendering quality. By default the moving scene drops resolution only on a
+/// Mac that measurably can't hold 60 fps; `fullResolution` pins it at the
+/// display's full backing scale. `showFrameStats` (no UI; set with `defaults`)
+/// draws a small frame-time readout for checking performance on a real display.
+struct RenderSettings {
+    var fullResolution = false
+    var showFrameStats = false
+
+    private static var defaults: ScreenSaverDefaults? {
+        ScreenSaverDefaults(forModuleWithName: "com.pickleball.screensaver")
+    }
+
+    static func load() -> RenderSettings {
+        RenderSettings(fullResolution: defaults?.string(forKey: "RenderQuality") == "full",
+                       showFrameStats: defaults?.bool(forKey: "ShowFrameStats") ?? false)
+    }
+
+    func save() {
+        guard let d = Self.defaults else { return }
+        d.set(fullResolution ? "full" : "adaptive", forKey: "RenderQuality")
+        d.synchronize()
+    }
+}
+
 // MARK: - Persisted settings
 // Same ScreenSaverDefaults pattern as WeatherSettings/DrillSettings: read in
 // the view's setup(), written by the configure sheet.

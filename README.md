@@ -44,6 +44,22 @@ spins and ambient wallpaper effects regardless of this choice.
 High lobs gently ease the camera back when necessary to keep the ball visible;
 Reduce motion uses fixed framing with extra headroom instead.
 
+**Large displays.** The court, ball and paddles render at the display's full
+resolution as long as the Mac keeps up with 60 fps. A Mac that can't (for
+example an older Mac mini driving a 4K TV) lowers the resolution of the moving
+court step by step, never below 1080 rows, while the clock, score and cards stay
+sharp. It returns to full resolution once there is headroom again. Turn on
+**Always render at full resolution** in Options to opt out.
+
+To see the frame rate and the render scale the saver picked, turn on its
+frame-time readout and restart the screensaver:
+
+```bash
+defaults -currentHost write ~/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Preferences/ByHost/com.pickleball.screensaver ShowFrameStats -bool true
+```
+
+Use `-bool false` to hide it again.
+
 **Rally style** chooses one of four named match personalities without changing
 the rules:
 

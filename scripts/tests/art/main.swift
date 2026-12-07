@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 var failures: [String] = []
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -492,6 +493,74 @@ for preset in AppearancePreset.allCases {
             }
         }
     }
+}
+
+// The adaptive render scale starts at full resolution, steps down only after
+// sustained slow frames, never below 1080 rows, and comes back when fast.
+var governor = FrameGovernor()
+check(FrameGovernor.deepestLevel(pixelRows: 1080) == 0, "A 1080p scene may not drop resolution")
+check(FrameGovernor.levels[FrameGovernor.deepestLevel(pixelRows: 2160)] == 0.5,
+      "A 4K scene should be allowed to halve its resolution")
+var clock = 0.0
+var changes = 0
+for _ in 0..<600 {   // 10 s of 30 ms frames at 4K
+    governor.record(drawMs: 30)
+    if governor.tick(now: clock, pixelRows: 2160) { changes += 1 }
+    clock += 0.030
+}
+check(governor.level > 0 && changes <= 4, "Slow frames did not lower the render scale gradually")
+let lowered = governor.level
+for _ in 0..<1200 {  // 20 s of fast 60 fps frames
+    governor.record(drawMs: 2)
+    _ = governor.tick(now: clock, pixelRows: 2160)
+    clock += 1.0 / 60
+}
+check(governor.level < lowered, "Fast frames did not restore the render scale")
+var steady = FrameGovernor()
+for _ in 0..<600 {   // 10 s of 12 ms draws that still make every 60 fps frame
+    steady.record(drawMs: 12)
+    _ = steady.tick(now: clock, pixelRows: 2160)
+    clock += 1.0 / 60
+}
+check(steady.level == 0, "A Mac holding 60 fps lost full resolution")
+var pinned = FrameGovernor()
+pinned.pinnedFull = true
+for _ in 0..<600 {
+    pinned.record(drawMs: 40)
+    _ = pinned.tick(now: clock, pixelRows: 2160)
+    clock += 0.040
+}
+check(pinned.level == 0, "Full resolution setting did not pin the render scale")
+
+// In a window the saver composites Core Animation layers; the layer tree must
+// look like the single-context drawing (same orientation, same content).
+do {
+    let flat = artView(.classic)
+    let layered = artView(.classic)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+                          styleMask: .borderless, backing: .buffered, defer: false)
+    window.contentView = layered
+    check(layered.layerMode, "A view in a window did not switch to layer composition")
+    for n in 0..<240 {
+        flat.step(now: 90 + Double(n) / 60, dt: 1 / 60)
+        layered.step(now: 90 + Double(n) / 60, dt: 1 / 60)
+    }
+    func displayAll(_ layer: CALayer) {
+        layer.layoutIfNeeded()
+        layer.displayIfNeeded()
+        layer.sublayers?.forEach(displayAll)
+    }
+    let flatPixels = render(flat)
+    let layeredPixels = bitmap { ctx in
+        guard let root = layered.layer else { return }
+        displayAll(root)
+        root.render(in: ctx)
+    }
+    var total = 0
+    for (a, b) in zip(flatPixels, layeredPixels) { total += abs(Int(a) - Int(b)) }
+    let meanDiff = Double(total) / Double(max(1, flatPixels.count))
+    check(meanDiff < 8, "Layer composition differs from the flat drawing (mean difference \(meanDiff))")
+    window.contentView = nil
 }
 
 if !failures.isEmpty {

@@ -20,6 +20,7 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
     private var themeSettings = ThemeSettings.load()
     private var matchSettings = MatchSettings.load()
     private var motionSettings = MotionSettings.load()
+    private var renderSettings = RenderSettings.load()
     private var pictureSettings = PictureSettings.load()
     private var pendingPlace: GeocodedPlace?
     private let onAppearanceChanged: ((AppearancePreset) -> Void)?
@@ -37,6 +38,10 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
     private let profilePopup = NSPopUpButton()
     private let profileHintLabel = NSTextField(wrappingLabelWithString: "")
     private let motionPopup = NSPopUpButton()
+    private let fullResolutionCheck = NSButton(checkboxWithTitle: "Always render at full resolution",
+                                               target: nil, action: nil)
+    private let fullResolutionHintLabel = NSTextField(wrappingLabelWithString:
+        "Off: on a large display, a Mac that can't keep 60 fps draws the moving court at a lower resolution. Text stays sharp.")
     private let pictureSourcePopup = NSPopUpButton()
     private let photosOpenHelperButton = NSButton(title: "Open Pickleball Photos", target: nil, action: nil)
     private let folderChooseButton = NSButton(title: "Choose Folder…", target: nil, action: nil)
@@ -83,6 +88,7 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         themeSettings = ThemeSettings.load()
         matchSettings = MatchSettings.load()
         motionSettings = MotionSettings.load()
+        renderSettings = RenderSettings.load()
         pictureSettings = PictureSettings.load()
         pendingPlace = nil
         appearancePopup.selectItem(at: Self.appearances.firstIndex(of: themeSettings.appearance) ?? 0)
@@ -104,6 +110,7 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
                 ?? pictureSources.firstIndex(of: .online) ?? 0
         )
         motionPopup.selectItem(at: Self.motionChoices.firstIndex(of: motionSettings.courtMotion) ?? 0)
+        fullResolutionCheck.state = renderSettings.fullResolution ? .on : .off
         weatherCheck.state = weatherSettings.enabled ? .on : .off
         cityField.stringValue = weatherSettings.locationName
         locationLabel.stringValue = weatherSettings.hasLocation
@@ -144,6 +151,8 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         profileHintLabel.textColor = .secondaryLabelColor
         profileHintLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         motionPopup.addItems(withTitles: Self.motionTitles)
+        fullResolutionHintLabel.textColor = .secondaryLabelColor
+        fullResolutionHintLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         pictureSourcePopup.addItems(withTitles: pictureSources.map(\.title))
         pictureSourcePopup.target = self
         pictureSourcePopup.action = #selector(pictureSourceChanged(_:))
@@ -212,6 +221,8 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
             indent(hstack([NSTextField(labelWithString: "Rally style:"), profilePopup])),
             indent(profileHintLabel),
             indent(hstack([NSTextField(labelWithString: "Court motion:"), motionPopup])),
+            indent(fullResolutionCheck),
+            indent(fullResolutionHintLabel),
             indent(hstack([NSTextField(labelWithString: "Picture Reveal:"), pictureSourcePopup])),
             indent(photosOpenHelperButton),
             indent(folderChooseButton),
@@ -231,7 +242,8 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         settingsStack.alignment = .leading
         settingsStack.spacing = 10
         settingsStack.translatesAutoresizingMaskIntoConstraints = false
-        for label in [locationLabel, tournamentsHintLabel, profileHintLabel, photosStatusLabel] {
+        for label in [locationLabel, tournamentsHintLabel, profileHintLabel, photosStatusLabel,
+                      fullResolutionHintLabel] {
             label.preferredMaxLayoutWidth = 380
         }
 
@@ -268,6 +280,7 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
             locationLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
             tournamentsHintLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
             profileHintLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
+            fullResolutionHintLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
             photosStatusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
             // Pop-up and button frames extend a few points past their
             // alignment rects (bezel/shadow), so pad the document edges to
@@ -473,6 +486,8 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         pictureSettings.save()
         motionSettings.courtMotion = Self.motionChoices[max(0, motionPopup.indexOfSelectedItem)]
         motionSettings.save()
+        renderSettings.fullResolution = fullResolutionCheck.state == .on
+        renderSettings.save()
         onAppearanceChanged?(themeSettings.appearance)
         dismiss(.OK)
     }
