@@ -86,7 +86,7 @@ struct AtmosphereState: Equatable {
     }()
 
     /// The static time-of-day wash. It never moves, so the view bakes it into
-    /// the cached background when nothing animated is drawn beneath it.
+    /// the cached background.
     func drawPeriod(in context: CGContext, rect: CGRect) {
         guard let gradient = Self.periodGradients[period] else { return }
         context.drawLinearGradient(

@@ -707,19 +707,33 @@ class PickleballScreensaverView: ScreenSaverView {
     // The preview harness and tests have no window; they draw every pass into
     // one context here, through the same caches.
 
+    /// Milliseconds spent in each pass of the last `draw(_:)`, for the
+    /// benchmark: background, sky, scene and overlays.
+    private(set) var lastPassMs: [Double] = [0, 0, 0, 0]
+
     override func draw(_ rect: NSRect) {
         guard !layerMode, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let scale = RenderCache.deviceScale(of: ctx)
+        var mark = DispatchTime.now().uptimeNanoseconds
+        func lap(_ i: Int) {
+            let now = DispatchTime.now().uptimeNanoseconds
+            lastPassMs[i] = Double(now &- mark) / 1_000_000
+            mark = now
+        }
         if let base = baseBackground(scale: scale) {
             RenderCache.draw(base, in: ctx)
         } else {
             drawStaticBackground(ctx, rect: bounds)
         }
+        lap(0)
         drawSkyPass(ctx)
+        lap(1)
         drawScenePass(ctx)
+        lap(2)
         for item in overlayItems(scale: scale) {
             RenderCache.draw(item.image, in: ctx, alpha: item.alpha)
         }
+        lap(3)
     }
 
     private func drawScenePass(_ ctx: CGContext) {
@@ -905,8 +919,7 @@ class PickleballScreensaverView: ScreenSaverView {
         return nil
     }()
 
-    /// The appearance's sky is animated, so the time-of-day wash goes on top of
-    /// it live instead of into the cached background.
+    /// The appearance draws an animated holiday sky over the background.
     private var drawsHolidaySky: Bool {
         appearancePreset.holiday != nil && appearancePreset != .inkPaper
             && !(theme.usesBackgroundImage && Self.backgroundImage != nil)
@@ -922,9 +935,10 @@ class PickleballScreensaverView: ScreenSaverView {
             && (ghosts.isEmpty || !drawsGhosts)
     }
 
-    // Base fill, wallpaper / paper / radial wash and, when nothing animated is
-    // drawn beneath it, the time-of-day wash. Drawn once per appearance, size
-    // and period instead of every frame.
+    // Base fill, wallpaper / paper / radial wash and the time-of-day wash.
+    // Drawn once per appearance, size and period instead of every frame. The
+    // wash sits under the holiday sky decor: a translucent full-screen
+    // gradient costs tens of milliseconds a frame at 4K when drawn live.
     private struct BaseKey: Equatable {
         var generation: Int
         var size: CGSize
@@ -934,7 +948,7 @@ class PickleballScreensaverView: ScreenSaverView {
     private let baseSlot = ImageSlot<BaseKey>()
 
     private func baseBackground(scale: CGFloat) -> CachedImage? {
-        let period = drawsHolidaySky ? nil : (atmosphere ?? currentAtmosphere()).period
+        let period = (atmosphere ?? currentAtmosphere()).period
         let key = BaseKey(generation: cacheGeneration, size: bounds.size, scale: scale, period: period)
         return baseSlot.image(for: key) {
             RenderCache.render(bounds, scale: scale) { self.drawStaticBackground($0, rect: self.bounds) }
@@ -968,18 +982,14 @@ class PickleballScreensaverView: ScreenSaverView {
                     endRadius: max(rect.width, rect.height) * 0.7, options: [])
             }
         }
-        if !drawsHolidaySky {
-            (atmosphere ?? currentAtmosphere()).drawPeriod(in: ctx, rect: rect)
-        }
+        (atmosphere ?? currentAtmosphere()).drawPeriod(in: ctx, rect: rect)
     }
 
-    /// The animated backdrop: holiday sky (with the time-of-day wash over it),
-    /// weather, and the ambient ghosts.
+    /// The animated backdrop: holiday sky, weather, and the ambient ghosts.
     private func drawSkyPass(_ ctx: CGContext) {
         let state = atmosphere ?? currentAtmosphere()
         if drawsHolidaySky, let h = appearancePreset.holiday {
             holiday.drawSky(ctx, holiday: h, bounds: bounds)
-            state.drawPeriod(in: ctx, rect: bounds)
         }
         if state.hasCondition {
             state.drawCondition(in: ctx, rect: bounds, time: reduceMotion ? 0 : atmosphereTime)
@@ -1034,7 +1044,10 @@ class PickleballScreensaverView: ScreenSaverView {
             ctx.saveGState()
             ctx.setAlpha(g.alpha * 0.5)
             // The transparency layer isolates the .clear hole punches so they
-            // erase within the ghost only, not through the wallpaper below
+            // erase within the ghost only, not through the wallpaper below.
+            // The clip bounds the layer to the ghost instead of the screen.
+            let reach = g.size * 1.6 + 4
+            ctx.clip(to: CGRect(x: g.pos.x - reach, y: g.pos.y - reach, width: reach * 2, height: reach * 2))
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             ctx.translateBy(x: g.pos.x, y: g.pos.y)
             ctx.rotate(by: g.angle)
@@ -1433,8 +1446,12 @@ class PickleballScreensaverView: ScreenSaverView {
         // Under black light the ball itself glows
         if theme.glowStrength > 0 {
             ctx.saveGState()
-            ctx.setShadow(offset: .zero, blur: r * 1.4 * theme.glowStrength,
-                          color: theme.ballBody)
+            // A transparency layer covers the whole clip, and its shadow blurs
+            // all of it: bound both to the ball and its glow, not the screen.
+            let blur = r * 1.4 * theme.glowStrength
+            let reach = r + rim + blur * 2 + 2
+            ctx.clip(to: CGRect(x: p.x - reach, y: p.y - reach, width: reach * 2, height: reach * 2))
+            ctx.setShadow(offset: .zero, blur: blur, color: theme.ballBody)
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         }
 

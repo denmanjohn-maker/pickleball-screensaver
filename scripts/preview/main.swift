@@ -244,7 +244,7 @@ if bench {
     func pad(_ text: String, _ n: Int) -> String {
         text.count >= n ? text : text + String(repeating: " ", count: n - text.count)
     }
-    print(pad("appearance", 22) + "   draw ms       p95       max   step ms     fps")
+    print(pad("appearance", 22) + "   draw ms       p95       max   step ms     fps |   base    sky  scene  overlay")
     for preset in presets {
         if let preset {
             view.applyAppearance(preset)
@@ -255,6 +255,7 @@ if bench {
         var clock = startClock
         var drawTimes: [Double] = [], stepTimes: [Double] = []
         drawTimes.reserveCapacity(frames); stepTimes.reserveCapacity(frames)
+        var passTotals = [Double](repeating: 0, count: 4)
         for _ in 0..<frames {
             clock += 1.0 / Double(fps)
             if let dateBase { view.previewDate = Date(timeIntervalSince1970: dateBase + clock) }
@@ -266,11 +267,14 @@ if bench {
             NSGraphicsContext.current = nil
             let t2 = DispatchTime.now().uptimeNanoseconds
             stepTimes.append(ms(t1 - t0)); drawTimes.append(ms(t2 - t1))
+            for (i, v) in view.lastPassMs.enumerated() { passTotals[i] += v }
         }
         let d = stats(drawTimes), st = stats(stepTimes)
         let name = (preset ?? view.appearancePreset).rawValue
-        print(pad(name, 22) + String(format: " %9.2f %9.2f %9.2f %9.3f %7.0f", d.mean, d.p95, d.max,
-                                     st.mean, 1000 / max(0.001, d.mean + st.mean)))
+        let passes = passTotals.map { $0 / Double(frames) }
+        print(pad(name, 22) + String(format: " %9.2f %9.2f %9.2f %9.3f %7.0f | %6.2f %6.2f %6.2f %8.2f",
+                                     d.mean, d.p95, d.max, st.mean, 1000 / max(0.001, d.mean + st.mean),
+                                     passes[0], passes[1], passes[2], passes[3]))
     }
     exit(0)
 }
