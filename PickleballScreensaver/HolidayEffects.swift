@@ -339,10 +339,19 @@ final class HolidayEffects {
             }
             for p in sky { drawBat(ctx, center: pt(p.x, p.y + sin(time * 2 + p.phase) * 0.01),
                                    size: p.size * h, flap: sin(time * 11 + p.phase), facingRight: p.vx > 0) }
-            // Low green fog along the floor
-            if let fog = Self.fogGradient {
-                ctx.drawLinearGradient(fog, start: pt(0.5, 0), end: pt(0.5, 0.28 + 0.02 * sin(time * 0.5)), options: [])
+            // Low green fog along the floor, fading out as it rises. Drawn as
+            // flat bands: a full-width gradient costs ~20 ms a frame at 4K,
+            // and 64 steps of at most 0.0025 alpha match its 8-bit output.
+            let fogTop = h * (0.28 + 0.02 * sin(time * 0.5))
+            let bands = 64
+            ctx.setShouldAntialias(false)   // shared band edges, no seams
+            for i in 0..<bands {
+                let y0 = fogTop * CGFloat(i) / CGFloat(bands), y1 = fogTop * CGFloat(i + 1) / CGFloat(bands)
+                let fade = 1 - (CGFloat(i) + 0.5) / CGFloat(bands)
+                ctx.setFillColor(rgb(0.40, 1, 0.45, 0.16 * fade))
+                ctx.fill(CGRect(x: bounds.minX, y: bounds.minY + y0, width: w, height: y1 - y0))
             }
+            ctx.setShouldAntialias(true)
         case .christmas:
             drawStars(ctx, count: 30, pt: pt, scale: h)
             for p in sky {
@@ -359,12 +368,6 @@ final class HolidayEffects {
 
     private struct MoonKey: Equatable { let area: CGRect; let scale: CGFloat }
     private let moonSlot = ImageSlot<MoonKey>()
-
-    private static let fogGradient = CGGradient(
-        colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-        colors: [CGColor(red: 0.40, green: 1, blue: 0.45, alpha: 0.16),
-                 CGColor(red: 0.40, green: 1, blue: 0.45, alpha: 0)] as CFArray,
-        locations: [0, 1])
 
     private func drawMoon(_ ctx: CGContext, center moon: CGPoint, radius mr: CGFloat) {
         ctx.saveGState()
@@ -495,6 +498,10 @@ final class HolidayEffects {
     }
 
     // MARK: Court decals (inside the court clip, under the lines)
+
+    /// Only Halloween's court decor moves (the eyes blink); the others are
+    /// drawn into the view's cached court surface.
+    static func courtDecorAnimates(_ holiday: Holiday) -> Bool { holiday == .halloween }
 
     func drawCourtDecor(_ ctx: CGContext, holiday: Holiday, project: (Vec3) -> CGPoint) {
         ctx.saveGState()

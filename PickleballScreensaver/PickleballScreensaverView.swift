@@ -1167,7 +1167,7 @@ class PickleballScreensaverView: ScreenSaverView {
         } else if appearancePreset != .inkPaper {
             art.drawFloor(ctx, preset: appearancePreset, theme: theme, project: proj,
                           courtCorners: corners)
-            if let h = appearancePreset.holiday {
+            if let h = appearancePreset.holiday, HolidayEffects.courtDecorAnimates(h) {
                 holiday.drawCourtDecor(ctx, holiday: h, project: proj)
             }
         }
@@ -1257,6 +1257,10 @@ class PickleballScreensaverView: ScreenSaverView {
 
         if appearancePreset == .inkPaper {
             ArtTextures.drawCourt(ctx, theme: theme, project: proj)
+        }
+        // Holiday decals that never move are part of the cached surface
+        if let h = appearancePreset.holiday, !HolidayEffects.courtDecorAnimates(h) {
+            holiday.drawCourtDecor(ctx, holiday: h, project: proj)
         }
         ctx.restoreGState()
     }
