@@ -90,15 +90,22 @@ final class ImageSlot<Key: Equatable> {
     private var key: Key?
     private var cached: CachedImage?
     private var lastRequested: Key?
+    private var lastRequestChanged = false
 
     /// The image for `key`, drawn by `make` when the key changed. With
-    /// `settle`, a key that differs from the previous request returns nil so the
-    /// caller draws directly: while the camera spins or zooms the key changes
-    /// every frame, and caching would only add a copy.
+    /// `settle`, a key that changed on this request and the one before returns
+    /// nil so the caller draws directly: while the camera spins or zooms the key
+    /// changes every frame, and caching would only add a copy. A single change
+    /// (the first frame, a resize, a new appearance) is cached at once, so a
+    /// still scene draws the same pixels on every frame.
     func image(for key: Key, settle: Bool = false, make: () -> CachedImage?) -> CachedImage? {
-        defer { lastRequested = key }
+        let changed = lastRequested != nil && lastRequested != key
+        defer {
+            lastRequested = key
+            lastRequestChanged = changed
+        }
         if let cached, self.key == key { return cached }
-        if settle && lastRequested != key { return nil }
+        if settle && changed && lastRequestChanged { return nil }
         cached = make()
         self.key = key
         return cached
@@ -108,6 +115,7 @@ final class ImageSlot<Key: Equatable> {
         key = nil
         cached = nil
         lastRequested = nil
+        lastRequestChanged = false
     }
 }
 
