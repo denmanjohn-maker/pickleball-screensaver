@@ -2288,7 +2288,6 @@ class PickleballScreensaverView: ScreenSaverView {
             let gsz = games.size()
             games.draw(at: NSPoint(x: sceneRect.midX - gsz.width / 2, y: pill.minY - gsz.height * 1.3))
         }
-
     }
 
     /// The GAME banner above the scoreboard pill, at full opacity: its pulse is
