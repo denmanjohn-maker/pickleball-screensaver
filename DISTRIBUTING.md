@@ -130,9 +130,12 @@ you don't need the disk image.
    **Installation Type** step lists Pickleball Photos; uncheck it to skip
    Photos album support.
 3. Open **System Settings → Screen Saver** and select it.
-4. If Pickleball Photos was installed, allow Photos access when asked, then
-   choose an album from its menu bar icon. macOS may also ask once to let it
-   access data from other apps (the screen saver's folder); allow that too.
+4. If Pickleball Photos was installed, it asks for its two permissions on
+   first launch: Photos access, then (macOS 14+) "access data from other
+   apps", which covers only the screen saver's folder. Allow both, then choose
+   an album from its menu bar icon. The menu's **Permissions** section shows
+   both; if folder access was denied or missed, choose **Allow Access to Screen
+   Saver Folder…** and macOS asks again. Full Disk Access is not needed.
    In the screen saver's **Options…**, set **Picture Reveal** to
    **Photos album (via Pickleball Photos)**.
 

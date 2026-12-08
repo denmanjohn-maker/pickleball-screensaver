@@ -188,7 +188,12 @@ and `AlbumExporter` writes up to 500 of the album's newest images as metadata-fr
 2048 px JPEGs (hashed names) plus `manifest.json` into the host's container:
 `~/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Application Support/Pickleball Photos/`.
 It re-syncs on `PHPhotoLibraryChangeObserver` changes and registers itself as a
-login item (`SMAppService`). `PickleballScreensaver/PhotosBridge.swift` is
+login item (`SMAppService`). It needs exactly two permissions, requested up front
+at launch and listed in its menu's Permissions section: Photos, and macOS 14+ App
+Data protection ("access data from other apps") for writing into the host's
+container. A denied App Data answer has no System Settings switch, so **Allow
+Access to Screen Saver Folder…** runs `tccutil reset SystemPolicyAppData` for the
+helper's bundle id only and asks again; never require Full Disk Access. `PickleballScreensaver/PhotosBridge.swift` is
 compiled into both targets. It holds the paths, the manifest format (written
 last, atomically) and `isHelperInstalled`. The saver offers the Photos source
 only when the helper is installed. A saved Photos choice plays as online photos

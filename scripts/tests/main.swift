@@ -326,6 +326,15 @@ func checkPhotosBridge() {
     future.version = PhotosBridgeManifest.currentVersion + 1
     check(future.encoded().flatMap(PhotosBridgeManifest.decode) == nil, "Unknown manifest version accepted")
     check(PhotosBridgeManifest.decode(Data("{\"version\":1}".utf8)) == nil, "Malformed manifest accepted")
+    // App Data protection denials surface as EPERM, wrapped by Foundation.
+    let eperm = NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
+    check(PhotosBridge.isPermissionError(eperm), "EPERM must read as a permission error")
+    check(PhotosBridge.isPermissionError(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
+                                                 userInfo: [NSUnderlyingErrorKey: eperm])),
+          "Wrapped EPERM must read as a permission error")
+    check(PhotosBridge.isPermissionError(CocoaError(.fileWriteNoPermission)), "No-permission write error")
+    check(!PhotosBridge.isPermissionError(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))),
+          "A full disk is not a permission error")
     check(PhotosBridge.bridgeDirectory(home: URL(fileURLWithPath: "/Users/x")).path
           == "/Users/x/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Application Support/Pickleball Photos",
           "Bridge directory must be inside the screensaver host's container")
