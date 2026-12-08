@@ -6,6 +6,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private enum Keys {
         static let album = "AlbumIdentifier"
         static let configuredLoginItem = "ConfiguredLoginItem"
+        static let folderAccessGranted = "FolderAccessGranted"
     }
 
     private static let photosPrivacyURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")!
@@ -20,6 +21,8 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private var syncing = false
     private var observingLibrary = false
     private var periodicTimer: Timer?
+    /// Last known write access to the screensaver's folder; nil while checking.
+    private var folderAccess: AlbumExporter.FolderAccess?
 
     private var albumIdentifier: String? {
         get { defaults.string(forKey: Keys.album) }
@@ -45,13 +48,19 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         periodicTimer = Timer.scheduledTimer(timeInterval: Self.periodicSync, target: self,
                                              selector: #selector(syncNow(_:)), userInfo: nil, repeats: true)
 
+        // Ask for both permissions up front: Photos first, then the
+        // screensaver's folder, so neither prompt surprises a later sync.
         switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
         case .notDetermined:
             statusText = "Photos access needed"
             requestAccess()
         default:
             startObservingIfAuthorized()
-            sync()
+            // Come to the front only until folder access has worked once, so
+            // a first prompt isn't hidden but logins stay quiet afterwards.
+            checkFolderAccess(prompting: !defaults.bool(forKey: Keys.folderAccessGranted)) { [weak self] in
+                self?.sync()
+            }
         }
     }
 
@@ -76,11 +85,61 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
             DispatchQueue.main.async {
                 self.startObservingIfAuthorized()
-                self.sync()
-                if AlbumExporter.isAuthorized(status), self.albumIdentifier == nil {
-                    // First run: open the menu so the album choice is obvious.
-                    self.showMenu()
+                // Next, the screensaver's folder ("access data from other apps").
+                self.checkFolderAccess(prompting: true) {
+                    self.sync()
+                    if AlbumExporter.isAuthorized(status), self.albumIdentifier == nil {
+                        // First run: open the menu so the album choice is obvious.
+                        self.showMenu()
+                    }
                 }
+            }
+        }
+    }
+
+    // MARK: Screensaver folder access
+
+    /// Checks (and on first use, asks macOS for) write access to the
+    /// screensaver's folder. `prompting` brings the app to the front so the
+    /// system's "access data from other apps" prompt isn't hidden behind
+    /// other windows.
+    private func checkFolderAccess(prompting: Bool, then: (() -> Void)? = nil) {
+        if prompting { NSApp.activate(ignoringOtherApps: true) }
+        exporter.checkFolderAccess { [weak self] access in
+            guard let self else { return }
+            self.setFolderAccess(access)
+            then?()
+        }
+    }
+
+    private func setFolderAccess(_ access: AlbumExporter.FolderAccess) {
+        folderAccess = access
+        if access == .granted { defaults.set(true, forKey: Keys.folderAccessGranted) }
+    }
+
+    /// macOS remembers a denied "access data from other apps" answer and
+    /// System Settings has no switch for it. Reset only this app's answer
+    /// for that one permission, then ask again.
+    @objc private func allowFolderAccess(_ sender: Any?) {
+        let reset = Process()
+        reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        reset.arguments = ["reset", "SystemPolicyAppData", PhotosBridge.helperBundleIdentifier]
+        reset.standardOutput = FileHandle.nullDevice
+        reset.standardError = FileHandle.nullDevice
+        do {
+            try reset.run()
+            reset.waitUntilExit()
+        } catch {
+            // Still try again below; macOS may ask anyway.
+        }
+        folderAccess = nil
+        statusText = "Waiting for macOS to ask about access…"
+        checkFolderAccess(prompting: true) { [weak self] in
+            guard let self else { return }
+            if self.folderAccess == .denied {
+                self.statusText = "Choose Allow when macOS asks about data from other apps. If it doesn't ask, quit and reopen Pickleball Photos."
+            } else {
+                self.sync()
             }
         }
     }
@@ -110,6 +169,12 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         exporter.sync(albumIdentifier: albumIdentifier) { [weak self] outcome in
             guard let self else { return }
             self.syncing = false
+            switch outcome {
+            case .folderAccessDenied: self.setFolderAccess(.denied)
+            case .containerMissing: self.setFolderAccess(.containerMissing)
+            case .writeFailed: break
+            default: self.setFolderAccess(.granted)
+            }
             self.statusText = self.describe(outcome)
         }
     }
@@ -125,8 +190,8 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         case .albumMissing: return "The chosen album was deleted. Choose another."
         case .empty: return "\(title) has no photos"
         case .containerMissing: return "Start Pickleball Screensaver once, then Sync Now"
-        case .writeFailed(let message):
-            return "Couldn't save photos for the screensaver. If macOS asked to let Pickleball Photos access data from other apps, allow it, then Sync Now. (\(message))"
+        case .folderAccessDenied: return "Screen saver folder access needed"
+        case .writeFailed(let message): return "Couldn't save photos: \(message)"
         }
     }
 
@@ -137,6 +202,8 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         let status = NSMenuItem(title: statusText, action: nil, keyEquivalent: "")
         status.isEnabled = false
         menu.addItem(status)
+        menu.addItem(.separator())
+        addPermissionItems(to: menu)
         menu.addItem(.separator())
 
         if AlbumExporter.isAuthorized() {
@@ -160,10 +227,6 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
                                       action: syncing ? nil : #selector(syncNow(_:)), keyEquivalent: "")
             syncItem.target = self
             menu.addItem(syncItem)
-        } else {
-            let grant = NSMenuItem(title: "Grant Photos Access…", action: #selector(grantAccess(_:)), keyEquivalent: "")
-            grant.target = self
-            menu.addItem(grant)
         }
 
         menu.addItem(.separator())
@@ -177,6 +240,68 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit Pickleball Photos", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
+    }
+
+    /// The two permissions the helper needs, each with its state or the
+    /// action that grants it. Nothing else (no Full Disk Access) is required.
+    private func addPermissionItems(to menu: NSMenu) {
+        menu.addItem(.sectionHeader(title: "Permissions"))
+
+        let photos: NSMenuItem
+        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
+        case .authorized:
+            photos = NSMenuItem(title: "Photos", action: nil, keyEquivalent: "")
+            photos.state = .on
+        case .limited:
+            // Only the photos picked in Photos are visible; change it in Settings.
+            photos = NSMenuItem(title: "Photos (selected photos only)…",
+                                action: #selector(openPhotosPrivacy(_:)), keyEquivalent: "")
+            photos.state = .on
+        default:
+            photos = NSMenuItem(title: "Grant Photos Access…", action: #selector(grantAccess(_:)), keyEquivalent: "")
+        }
+        photos.target = self
+        menu.addItem(photos)
+
+        let folder: NSMenuItem
+        switch folderAccess {
+        case .granted:
+            folder = NSMenuItem(title: "Screen Saver Folder", action: nil, keyEquivalent: "")
+            folder.state = .on
+        case .denied:
+            folder = NSMenuItem(title: "Allow Access to Screen Saver Folder…",
+                                action: #selector(allowFolderAccess(_:)), keyEquivalent: "")
+        case .containerMissing:
+            folder = NSMenuItem(title: "Start Pickleball Screensaver Once…",
+                                action: #selector(openScreenSaverSettings(_:)), keyEquivalent: "")
+        case .failed:
+            folder = NSMenuItem(title: "Check Screen Saver Folder Again",
+                                action: #selector(recheckFolderAccess(_:)), keyEquivalent: "")
+        case nil:
+            folder = NSMenuItem(title: "Checking Screen Saver Folder…", action: nil, keyEquivalent: "")
+        }
+        folder.target = self
+        menu.addItem(folder)
+
+        // Pick up changes made elsewhere (the screensaver ran, access was
+        // reset) for the next time the menu opens; sync once it's granted.
+        if folderAccess != .granted && folderAccess != nil {
+            let before = folderAccess
+            exporter.checkFolderAccess { [weak self] access in
+                guard let self else { return }
+                self.setFolderAccess(access)
+                if access == .granted, before != .granted, AlbumExporter.isAuthorized() { self.sync() }
+            }
+        }
+    }
+
+    @objc private func recheckFolderAccess(_ sender: Any?) {
+        folderAccess = nil
+        checkFolderAccess(prompting: true) { [weak self] in self?.sync() }
+    }
+
+    @objc private func openPhotosPrivacy(_ sender: Any?) {
+        NSWorkspace.shared.open(Self.photosPrivacyURL)
     }
 
     @objc private func chooseAlbum(_ sender: NSMenuItem) {

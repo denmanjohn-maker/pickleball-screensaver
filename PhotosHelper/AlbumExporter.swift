@@ -23,7 +23,19 @@ final class AlbumExporter {
         case empty
         /// The screensaver host hasn't run yet, so its container doesn't exist.
         case containerMissing
+        /// macOS refused access to the screensaver's folder ("access data
+        /// from other apps" was denied or never answered).
+        case folderAccessDenied
         case writeFailed(String)
+    }
+
+    /// Whether the helper can write to the screensaver host's folder.
+    enum FolderAccess: Equatable {
+        case granted
+        case denied
+        /// The screensaver host hasn't run yet, so its container doesn't exist.
+        case containerMissing
+        case failed(String)
     }
 
     private let queue = DispatchQueue(label: "com.pickleball.screensaver.photos-helper.export", qos: .utility)
@@ -81,9 +93,20 @@ final class AlbumExporter {
         }
     }
 
+    /// Checks write access to the screensaver's folder in the background.
+    /// The first check is what makes macOS ask "access data from other apps",
+    /// so call it while the app is active. Call on the main thread.
+    func checkFolderAccess(completion: @escaping (FolderAccess) -> Void) {
+        queue.async {
+            let access = Self.probeFolderAccess()
+            DispatchQueue.main.async { completion(access) }
+        }
+    }
+
     // MARK: - Export (runs on `queue`)
 
-    private func export(albumIdentifier: String?) -> Outcome {
+    /// Creates the bridge folder and writes and removes a small file in it.
+    private static func probeFolderAccess() -> FolderAccess {
         let fileManager = FileManager.default
         // Creating the container ourselves would leave macOS unable to set it
         // up for the host, so wait until the screensaver has run once.
@@ -91,11 +114,31 @@ final class AlbumExporter {
         guard fileManager.fileExists(atPath: PhotosBridge.containerDataDirectory().path, isDirectory: &isDirectory),
               isDirectory.boolValue else { return .containerMissing }
         let directory = PhotosBridge.bridgeDirectory()
+        // Hidden `.tmp` name, so `removeStaleFiles` cleans up a leftover.
+        let probe = directory.appendingPathComponent(".access-probe.tmp", isDirectory: false)
         do {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data().write(to: probe)
+            try fileManager.removeItem(at: probe)
+            return .granted
         } catch {
-            return .writeFailed(error.localizedDescription)
+            return PhotosBridge.isPermissionError(error) ? .denied : .failed(error.localizedDescription)
         }
+    }
+
+    private static func failure(_ error: Error) -> Outcome {
+        PhotosBridge.isPermissionError(error) ? .folderAccessDenied : .writeFailed(error.localizedDescription)
+    }
+
+    private func export(albumIdentifier: String?) -> Outcome {
+        let fileManager = FileManager.default
+        switch Self.probeFolderAccess() {
+        case .granted: break
+        case .denied: return .folderAccessDenied
+        case .containerMissing: return .containerMissing
+        case .failed(let message): return .writeFailed(message)
+        }
+        let directory = PhotosBridge.bridgeDirectory()
 
         guard Self.isAuthorized() else {
             return finish(.noAccess, files: [], album: nil, in: directory)
@@ -116,7 +159,7 @@ final class AlbumExporter {
         let assets = PHAsset.fetchAssets(in: collection, options: options)
 
         var wanted: [String] = []
-        var lastError: String?
+        var lastError: Outcome?
         for index in 0..<assets.count {
             let asset = assets.object(at: index)
             let name = Self.fileName(for: asset)
@@ -128,18 +171,20 @@ final class AlbumExporter {
             switch autoreleasepool(invoking: { writeImage(for: asset, to: url) }) {
             case .success:
                 wanted.append(name)
-            case .failure(let message):
-                lastError = message
+            case .failure(let outcome):
+                // Access withdrawn mid-export: stop rather than fail every photo.
+                if outcome == .folderAccessDenied { return outcome }
+                lastError = outcome
             }
         }
 
         if wanted.isEmpty, let lastError, assets.count > 0 {
-            return .writeFailed(lastError)
+            return lastError
         }
         return finish(wanted.isEmpty ? .empty : .ok, files: wanted, album: album, in: directory)
     }
 
-    private enum WriteResult { case success, failure(String) }
+    private enum WriteResult { case success, failure(Outcome) }
 
     private func writeImage(for asset: PHAsset, to url: URL) -> WriteResult {
         let options = PHImageRequestOptions()
@@ -160,26 +205,32 @@ final class AlbumExporter {
                     kCGImageSourceThumbnailMaxPixelSize: PhotosBridge.maxPixelSize,
                 ] as CFDictionary
               ) else {
-            return .failure("A photo could not be read from Photos.")
+            return .failure(.writeFailed("A photo could not be read from Photos."))
         }
         // Encode only pixels: no EXIF, GPS or other metadata leaves Photos.
         let temp = url.deletingLastPathComponent()
             .appendingPathComponent(".\(UUID().uuidString).tmp", isDirectory: false)
         guard let destination = CGImageDestinationCreateWithURL(
             temp as CFURL, UTType.jpeg.identifier as CFString, 1, nil
-        ) else { return .failure("Could not write to the screensaver's folder.") }
+        ) else {
+            // ImageIO reports no error; check whether access was withdrawn.
+            if Self.probeFolderAccess() == .denied { return .failure(.folderAccessDenied) }
+            return .failure(.writeFailed("Could not write to the screensaver's folder."))
+        }
         CGImageDestinationAddImage(destination, image, [
             kCGImageDestinationLossyCompressionQuality: 0.85,
         ] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
             try? FileManager.default.removeItem(at: temp)
-            return .failure("Could not write to the screensaver's folder.")
+            // As above: a refusal only if the folder itself is no longer writable.
+            if Self.probeFolderAccess() == .denied { return .failure(.folderAccessDenied) }
+            return .failure(.writeFailed("Could not write to the screensaver's folder."))
         }
         do {
             try FileManager.default.moveItem(at: temp, to: url)
         } catch {
             try? FileManager.default.removeItem(at: temp)
-            return .failure(error.localizedDescription)
+            return .failure(Self.failure(error))
         }
         return .success
     }
@@ -200,7 +251,7 @@ final class AlbumExporter {
         do {
             try data.write(to: directory.appendingPathComponent(PhotosBridge.manifestFileName), options: .atomic)
         } catch {
-            return .writeFailed(error.localizedDescription)
+            return Self.failure(error)
         }
         removeStaleFiles(keeping: Set(files), in: directory)
         switch status {

@@ -10,6 +10,11 @@ import Darwin
 /// that users can grant access to. It exports resized, metadata-free JPEGs of
 /// the chosen album into the host's own container, which the sandboxed saver
 /// can read. It writes `manifest.json` last, after every listed image is in place.
+///
+/// That container belongs to another app, so on macOS 14 and later App Data
+/// protection asks once whether Pickleball Photos may "access data from other
+/// apps". That narrow grant is the only extra permission the helper needs
+/// besides Photos; Full Disk Access is not required.
 enum PhotosBridge {
     static let helperBundleIdentifier = "com.pickleball.screensaver.photos-helper"
     static let helperAppName = "Pickleball Photos"
@@ -59,6 +64,23 @@ enum PhotosBridge {
         guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]),
               data.count <= 1_048_576 else { return nil }
         return PhotosBridgeManifest.decode(data)
+    }
+
+    /// Whether a file error means macOS refused access (App Data protection or
+    /// file permissions), as opposed to a full disk or a missing file.
+    static func isPermissionError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSPOSIXErrorDomain {
+            return nsError.code == Int(EPERM) || nsError.code == Int(EACCES)
+        }
+        if nsError.domain == NSCocoaErrorDomain,
+           nsError.code == NSFileWriteNoPermissionError || nsError.code == NSFileReadNoPermissionError {
+            return true
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isPermissionError(underlying)
+        }
+        return false
     }
 
     /// Only bare, visible JPEG names the helper could have written. Nothing
