@@ -212,14 +212,17 @@ final class AlbumExporter {
             .appendingPathComponent(".\(UUID().uuidString).tmp", isDirectory: false)
         guard let destination = CGImageDestinationCreateWithURL(
             temp as CFURL, UTType.jpeg.identifier as CFString, 1, nil
-        ) else { return .failure(.writeFailed("Could not write to the screensaver's folder.")) }
+        ) else {
+            // ImageIO reports no error; check whether access was withdrawn.
+            if Self.probeFolderAccess() == .denied { return .failure(.folderAccessDenied) }
+            return .failure(.writeFailed("Could not write to the screensaver's folder."))
+        }
         CGImageDestinationAddImage(destination, image, [
             kCGImageDestinationLossyCompressionQuality: 0.85,
         ] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
             try? FileManager.default.removeItem(at: temp)
-            // ImageIO reports no error; a permission refusal is the likely cause
-            // only if the folder itself is no longer writable.
+            // As above: a refusal only if the folder itself is no longer writable.
             if Self.probeFolderAccess() == .denied { return .failure(.folderAccessDenied) }
             return .failure(.writeFailed("Could not write to the screensaver's folder."))
         }
