@@ -352,12 +352,11 @@ final class HolidayEffects {
             }
             for p in sky { drawBat(ctx, center: pt(p.x, p.y + sin(time * 2 + p.phase) * 0.01),
                                    size: p.size * h, flap: sin(time * 11 + p.phase), facingRight: p.vx > 0) }
-            // Low green fog along the floor, fading out as it rises: 64 flat
-            // bands of at most 0.0025 alpha, which match a gradient's 8-bit
-            // output. They are drawn once into a full-width image that is
-            // copied unscaled onto whole device pixels, its top riding the
-            // breathing fog line; a translucent fill (or a stretched image) this
-            // size costs several milliseconds a frame at 4K, a plain copy ~1.
+            // Low green fog along the floor, fading out as it rises. It is drawn
+            // once into a full-width image that is copied unscaled onto whole
+            // device pixels, its top riding the breathing fog line: a
+            // translucent fill (or a stretched image) this size costs several
+            // milliseconds a frame at 4K, a plain copy about one.
             let fogTop = h * (0.28 + 0.02 * sin(time * 0.5))
             RenderProfiler.measure(.holidayFog) {
                 let scale = RenderCache.deviceScale(of: ctx)
@@ -381,9 +380,10 @@ final class HolidayEffects {
         }
     }
 
-    // The fog's bands follow the mean fog line (0.28 of the height); the image
-    // reaches 0.30, the highest the line breathes, so the screen's bottom edge is
-    // always covered. Below 0.28 of the height from its top it is at full density.
+    // The fog fades over the mean fog line's height (0.28 of the view); the
+    // image reaches 0.30, the highest the line breathes, so the screen's bottom
+    // edge is always covered. Below 0.28 of the height from its top it is at
+    // full density.
     private struct FogKey: Equatable { let width: CGFloat; let height: CGFloat; let scale: CGFloat }
     private var fogKey: FogKey?
     private var fogCache: CachedImage?
@@ -392,18 +392,19 @@ final class HolidayEffects {
         let key = FogKey(width: w, height: h, scale: scale)
         if fogKey == key { return fogCache }
         fogKey = key
-        let bands = 64
         let span = h * 0.28, extent = (h * 0.30 * scale).rounded(.up) / scale
+        // A real gradient, made once: full density from `span` below the top
+        // down, fading out to the top. (Per frame, 64 flat band fills stood in
+        // for it, and their shared edges left bright streak rows.)
+        guard let gradient = CGGradient(colorsSpace: RenderCache.sRGB,
+                                        colors: [rgb(0.40, 1, 0.45, 0.16), rgb(0.40, 1, 0.45, 0)] as CFArray,
+                                        locations: [0, 1]) else {
+            fogCache = nil
+            return nil
+        }
         fogCache = RenderCache.render(CGRect(x: 0, y: 0, width: w, height: extent), scale: scale) { fog in
-            fog.setShouldAntialias(false)   // shared band edges, no seams
-            for i in 0..<bands {
-                // Band i covers depths [i, i+1) * span / bands below the top.
-                let y1 = extent - span * CGFloat(i) / CGFloat(bands)
-                let y0 = i == bands - 1 ? 0 : extent - span * CGFloat(i + 1) / CGFloat(bands)
-                let fade = 1 - (CGFloat(bands - 1 - i) + 0.5) / CGFloat(bands)
-                fog.setFillColor(self.rgb(0.40, 1, 0.45, 0.16 * fade))
-                fog.fill(CGRect(x: 0, y: y0, width: w, height: y1 - y0))
-            }
+            fog.drawLinearGradient(gradient, start: CGPoint(x: 0, y: extent - span),
+                                   end: CGPoint(x: 0, y: extent), options: [.drawsBeforeStartLocation])
         }
         return fogCache
     }

@@ -1028,8 +1028,7 @@ class PickleballScreensaverView: ScreenSaverView {
         let key = BaseKey(generation: cacheGeneration, size: bounds.size, scale: scale,
                           period: state.period, condition: state.condition)
         return baseSlot.image(for: key) {
-            // Every theme's base color is opaque, so the background covers the view.
-            RenderCache.render(bounds, scale: scale, opaque: true) { self.drawStaticBackground($0, rect: self.bounds) }
+            RenderCache.render(bounds, scale: scale) { self.drawStaticBackground($0, rect: self.bounds) }
         }
     }
 
@@ -2587,7 +2586,7 @@ class PickleballScreensaverView: ScreenSaverView {
 
         baseLayer.disableImplicitAnimations()
         baseLayer.contentsGravity = .resize
-        baseLayer.isOpaque = true   // the background image covers it: no blending under it
+        baseLayer.isOpaque = true   // every theme's background covers it: no blending under it
         baseLayer.zPosition = -3
         skyLayer.zPosition = -2
         sceneLayer.zPosition = -1
