@@ -163,7 +163,100 @@ class PickleballScreensaverView: ScreenSaverView {
     private func resolveAppearance() {
         let calendar = previewDate == nil ? Calendar.current : Self.previewCalendar
         let preset = selectedPreset.resolved(on: previewDate ?? Date(), calendar: calendar)
-        guard appearancePreset != preset else { return }
+        guard appearancePreset != preset else {
+            pendingPreset = nil      // switched back before a preparation finished
+            preparation = nil
+            return
+        }
+        guard pendingPreset != preset else { return }
+        if (layerMode && hasShownFrame) || preparesAppearanceAsync {
+            prepareAppearance(preset)
+        } else {
+            switchAppearance(to: preset, prepared: nil)
+        }
+    }
+
+    // MARK: - Preparing an appearance
+    // A new appearance's background (a full-screen gradient or wallpaper,
+    // 90-180 ms at 4K) and paddle sprites (12-28 ms) are drawn on a background
+    // queue while the current one stays on screen, and the switch happens on
+    // the first step after they are ready: a rotation, a Holiday Auto month or
+    // a new choice in Options then shows no pause for them. A window always
+    // prepares this way once it has shown a frame; the preview harness and
+    // tests switch at once (so frames repeat) unless `preparesAppearanceAsync`.
+
+    /// What a preparation made, handed from the background queue.
+    fileprivate struct PreparedAppearance {
+        let preset: AppearancePreset
+        let base: CachedImage?
+        let baseSize: CGSize
+        let baseScale: CGFloat
+        let state: AtmosphereState
+        let sprites: [Int: CGImage]
+        let shadows: [Int: (image: CGImage, pad: CGFloat)]
+    }
+
+    fileprivate final class PreparationBox {
+        private let lock = NSLock()
+        private var result: PreparedAppearance?
+        func put(_ value: PreparedAppearance) { lock.lock(); result = value; lock.unlock() }
+        func take() -> PreparedAppearance? {
+            lock.lock(); defer { lock.unlock() }
+            let value = result
+            result = nil
+            return value
+        }
+    }
+
+    private static let prepareQueue = DispatchQueue(label: "com.pickleball.screensaver.prepare",
+                                                    qos: .userInitiated)
+    /// Harness only: prepare appearances off the main thread as a window does.
+    var preparesAppearanceAsync = false
+    private var hasShownFrame = false
+    private var pendingPreset: AppearancePreset?
+    private var preparation: PreparationBox?
+    /// The scale the background was last drawn at (the backing scale in a window).
+    private var lastBaseScale: CGFloat?
+
+    private func prepareAppearance(_ preset: AppearancePreset) {
+        pendingPreset = preset
+        let box = PreparationBox()
+        preparation = box
+        let theme = preset.theme
+        let state = atmosphere ?? currentAtmosphere()
+        let rect = bounds
+        let scale = lastBaseScale ?? backingScale
+        let paddle = Self.paddleImage
+        Self.prepareQueue.async {
+            let base = RenderCache.render(rect, scale: scale) {
+                PickleballScreensaverView.drawBase($0, rect: rect, theme: theme, preset: preset, state: state)
+            }
+            var sprites: [Int: CGImage] = [:]
+            var shadows: [Int: (image: CGImage, pad: CGFloat)] = [:]
+            if let paddle {
+                for (key, facing) in [(0, CGFloat(1)), (1, CGFloat(-1))] {
+                    let sprite = PickleballScreensaverView.makePaddleSprite(base: paddle, theme: theme, preset: preset, facing: facing)
+                    sprites[key] = sprite
+                    shadows[key] = PickleballScreensaverView.makePaddleShadow(sprite)
+                }
+            }
+            box.put(PreparedAppearance(preset: preset, base: base, baseSize: rect.size, baseScale: scale,
+                                       state: state, sprites: sprites, shadows: shadows))
+        }
+    }
+
+    /// Switches to a prepared appearance once its preparation is done.
+    private func finishPreparation() {
+        guard let box = preparation, let prepared = box.take() else { return }
+        preparation = nil
+        guard prepared.preset == pendingPreset else { return }
+        pendingPreset = nil
+        switchAppearance(to: prepared.preset, prepared: prepared)
+    }
+
+    private func switchAppearance(to preset: AppearancePreset, prepared: PreparedAppearance?) {
+        pendingPreset = nil
+        preparation = nil
         appearancePreset = preset
         theme = preset.theme
         art.reset()
@@ -176,6 +269,17 @@ class PickleballScreensaverView: ScreenSaverView {
         tintedPaddleCache.removeAll()
         paddleShadowCache.removeAll()
         paddleMipCache.removeAll()
+        if let prepared {
+            tintedPaddleCache = prepared.sprites
+            for (key, shadow) in prepared.shadows { paddleShadowCache[key] = shadow }
+            // Kept only if the view still has that size, scale and sky;
+            // otherwise the next frame draws the background as before.
+            if let base = prepared.base {
+                baseSlot.store(base, for: BaseKey(generation: cacheGeneration, size: prepared.baseSize,
+                                                  scale: prepared.baseScale, period: prepared.state.period,
+                                                  condition: prepared.state.condition))
+            }
+        }
         setNeedsDisplay(bounds)
     }
 
@@ -515,6 +619,7 @@ class PickleballScreensaverView: ScreenSaverView {
     // One frame of simulation, split from animateOneFrame so the offscreen
     // preview harness (scripts/preview) can drive a synthetic clock
     func step(now: TimeInterval, dt: CGFloat) {
+        finishPreparation()
         if let next = appearanceRotation?.advanceIfNeeded(at: now) {
             applyAppearance(next)
         }
@@ -785,17 +890,17 @@ class PickleballScreensaverView: ScreenSaverView {
     private var benchCompositing = false
 
     /// The images and placements of every layer that only moves or fades:
-    /// the court and its lines (`courtLayerImages`), the sky sprites, and while
-    /// the camera moves the court's shadow and line glow.
+    /// the court and its lines (`courtLayerImages`), the sky sprites, the
+    /// court's shadow, and while the camera moves the line glow.
     /// Call once per frame, before the passes draw.
     private func prepareComposite(scale: CGFloat) -> [CompositeSprite] {
-        courtLayerImages = courtImages(scale: scale)
+        courtLayerImages = courtImages(scale: scale, shadow: false)
         var sprites = [CompositeSprite]()
         if drawsHolidaySky, let h = appearancePreset.holiday {
             sprites += holiday.skySprites(holiday: h, bounds: bounds, scale: scale)
         }
         lineGlowComposited = false
-        if courtLayerImages == nil { sprites += courtMotionSprites(scale: scale) }
+        sprites += courtSprites(scale: scale, moving: courtLayerImages == nil)
         return sprites
     }
 
@@ -803,22 +908,23 @@ class PickleballScreensaverView: ScreenSaverView {
     /// the scene pass strokes the lines without it.
     private var lineGlowComposited = false
 
-    /// While the camera moves the court is drawn every frame, and its drop
-    /// shadow and the glow themes' line glow are soft blurs over the court's
-    /// whole box. Drawn by the CPU they would be stretched up from a reduced
-    /// resolution every frame (12-15 ms each at 4K); as sprites the
-    /// compositor stretches them. The court surface and floor art go to the
-    /// floor layer between them, so the stacking matches the still court.
-    private func courtMotionSprites(scale: CGFloat) -> [CompositeSprite] {
+    /// The court's drop shadow is a soft blur over the court's whole box,
+    /// made at a fraction of device scale. Stretching it up by the CPU (into
+    /// the court image, or every frame while the camera moves) cost 12-36 ms
+    /// at 4K, so in a window it is a sprite the compositor stretches. While
+    /// the camera moves the glow themes' line glow is one too: the court is
+    /// then drawn every frame, its surface and floor art in the floor layer
+    /// between the two sprites, so the stacking matches the still court.
+    private func courtSprites(scale: CGFloat, moving: Bool) -> [CompositeSprite] {
         let corners = courtCorners
         var sprites = [CompositeSprite]()
         if let shadow = RenderProfiler.measure(.courtShadow, {
-            courtShadowImage(key: courtKey(scale: scale), quad: Self.closedPath(corners), draft: true)
+            courtShadowImage(key: courtKey(scale: scale), quad: Self.closedPath(corners), draft: moving)
         }) {
             sprites.append(CompositeSprite(id: "court-shadow", image: shadow, frame: shadow.rect,
                                            opacity: 1, band: .underCourt))
         }
-        if theme.glowStrength > 0, let glow = RenderProfiler.measure(.courtLines, {
+        if moving, theme.glowStrength > 0, let glow = RenderProfiler.measure(.courtLines, {
             RenderCache.glow(region(corners, margin: glowBlur * 2.5 + 4), blur: glowBlur,
                              color: theme.courtLine, scale: max(0.05, scale / 4)) {
                 self.strokeCourtLines($0, corners: corners)
@@ -976,13 +1082,13 @@ class PickleballScreensaverView: ScreenSaverView {
             let key = common + "|w\(weatherProvider?.revision ?? -1)|t\(tournamentProvider?.revision ?? -1)"
                 + "|d\(drill?.name ?? "-")"
             if let image = railSlot.image(for: key, make: {
-                RenderCache.render(railArea, scale: scale) { ctx in
+                RenderProfiler.measure(.overlayRail) { RenderCache.render(railArea, scale: scale) { ctx in
                     _ = self.drawWeather(ctx: ctx, rect: rect, rail: rail, top: rect.height * 0.95)
                     _ = self.drawTournaments(ctx: ctx, rect: rect, rail: rail,
                                              top: tournamentTop, part: .chrome)
                     if let drill { self.drawDrill(ctx: ctx, rect: rect, rail: rail, bottom: rect.height * 0.05,
                                                   drill: drill) }
-                }
+                } }
             }) {
                 items.append(OverlayItem(id: "rail", image: image, alpha: 1))
             }
@@ -994,10 +1100,10 @@ class PickleballScreensaverView: ScreenSaverView {
             let numPages = Int(ceil(Double(snap.entries.count) / Double(Self.tournamentsPerPage)))
             let key = common + "|t\(provider.revision)|p\(tournamentPageIndex % numPages)|y\(tournamentTop)"
             if let image = tournamentRowsSlot.image(for: key, make: {
-                RenderCache.render(railArea, scale: scale) { ctx in
+                RenderProfiler.measure(.overlayRows) { RenderCache.render(railArea, scale: scale) { ctx in
                     _ = self.drawTournaments(ctx: ctx, rect: rect, rail: rail,
                                              top: tournamentTop, part: .rows)
-                }
+                } }
             }) {
                 items.append(OverlayItem(id: "tournament-rows", image: image,
                                          alpha: numPages <= 1 ? 1 : tournamentFadeAlpha()))
@@ -1011,7 +1117,9 @@ class PickleballScreensaverView: ScreenSaverView {
             + "|\(engine.serverNumber)|\(engine.format)|\(engine.nearGames)-\(engine.farGames)"
         let scoreArea = CGRect(x: 0, y: scoreY - scoreSize * 3, width: rect.width, height: scoreSize * 5.5)
         if let image = scoreSlot.image(for: scoreKey, make: {
-            RenderCache.render(scoreArea, scale: scale) { self.drawScoreboard(ctx: $0, rect: rect) }
+            RenderProfiler.measure(.overlayScore) {
+                RenderCache.render(scoreArea, scale: scale) { self.drawScoreboard(ctx: $0, rect: rect) }
+            }
         }) {
             items.append(OverlayItem(id: "score", image: image, alpha: 1))
         }
@@ -1031,14 +1139,18 @@ class PickleballScreensaverView: ScreenSaverView {
         let clockKey = common + "|" + clockText(at: now)
         let clockArea = CGRect(x: rect.width * 0.40, y: 0, width: rect.width * 0.60, height: unit * 0.32)
         if let image = clockSlot.image(for: clockKey, make: {
-            RenderCache.render(clockArea, scale: scale) { self.drawCourtClock(ctx: $0, rect: rect, now: now) }
+            RenderProfiler.measure(.overlayClock) {
+                RenderCache.render(clockArea, scale: scale) { self.drawCourtClock(ctx: $0, rect: rect, now: now) }
+            }
         }) {
             items.append(OverlayItem(id: "clock", image: image, alpha: 1))
         }
 
         if appearancePreset == .saturdayBroadcast,
            let image = scanlineSlot.image(for: common, make: {
-               RenderCache.render(rect, scale: scale) { ArtTextures.drawScanlines($0, in: rect) }
+               RenderProfiler.measure(.overlayScanlines) {
+                   RenderCache.render(rect, scale: scale) { ArtTextures.drawScanlines($0, in: rect) }
+               }
            }) {
             items.append(OverlayItem(id: "scanlines", image: image, alpha: 1))
         }
@@ -1085,9 +1197,10 @@ class PickleballScreensaverView: ScreenSaverView {
     }()
 
     /// The appearance draws an animated holiday sky over the background.
-    private var drawsHolidaySky: Bool {
-        appearancePreset.holiday != nil && appearancePreset != .inkPaper
-            && !(theme.usesBackgroundImage && Self.backgroundImage != nil)
+    private var drawsHolidaySky: Bool { Self.showsHolidaySky(preset: appearancePreset, theme: theme) }
+
+    private static func showsHolidaySky(preset: AppearancePreset, theme: Theme) -> Bool {
+        preset.holiday != nil && preset != .inkPaper && !(theme.usesBackgroundImage && backgroundImage != nil)
     }
 
     private var drawsGhosts: Bool {
@@ -1117,6 +1230,7 @@ class PickleballScreensaverView: ScreenSaverView {
         let state = atmosphere ?? currentAtmosphere()
         let key = BaseKey(generation: cacheGeneration, size: bounds.size, scale: scale,
                           period: state.period, condition: state.condition)
+        lastBaseScale = scale
         return RenderProfiler.measure(.background) {
             baseSlot.image(for: key) {
                 RenderCache.render(bounds, scale: scale) { self.drawStaticBackground($0, rect: self.bounds) }
@@ -1125,11 +1239,20 @@ class PickleballScreensaverView: ScreenSaverView {
     }
 
     private func drawStaticBackground(_ ctx: CGContext, rect: NSRect) {
+        Self.drawBase(ctx, rect: rect, theme: theme, preset: appearancePreset,
+                      state: atmosphere ?? currentAtmosphere())
+    }
+
+    /// The background for an appearance. Pure (it reads only its arguments and
+    /// immutable statics), so a coming appearance's background can be drawn
+    /// off the main thread.
+    private static func drawBase(_ ctx: CGContext, rect: CGRect, theme: Theme, preset: AppearancePreset,
+                                 state: AtmosphereState) {
         ctx.setFillColor(theme.backgroundBase)
         ctx.fill(rect)
-        if appearancePreset == .inkPaper {
+        if preset == .inkPaper {
             ArtTextures.drawPaper(ctx, in: rect)
-        } else if theme.usesBackgroundImage, let src = Self.backgroundImage {
+        } else if theme.usesBackgroundImage, let src = backgroundImage {
             // Aspect-fill: cover the view, cropping the overflowing dimension
             let iw = CGFloat(src.width), ih = CGFloat(src.height)
             let fill = max(rect.width / iw, rect.height / ih)
@@ -1151,12 +1274,11 @@ class PickleballScreensaverView: ScreenSaverView {
                     endRadius: max(rect.width, rect.height) * 0.7, options: [])
             }
         }
-        let state = atmosphere ?? currentAtmosphere()
         state.drawPeriod(in: ctx, rect: rect)
         state.drawTint(in: ctx, rect: rect)
         // Sky decor that never moves (the Halloween moon) is part of the base.
-        if drawsHolidaySky, let h = appearancePreset.holiday {
-            holiday.drawStaticSky(ctx, holiday: h, bounds: rect)
+        if showsHolidaySky(preset: preset, theme: theme), let h = preset.holiday {
+            HolidayEffects.drawStaticSky(ctx, holiday: h, bounds: rect)
         }
     }
 
@@ -1286,7 +1408,13 @@ class PickleballScreensaverView: ScreenSaverView {
         var scale: CGFloat
         var projection: Projection
     }
-    private let courtSlot = ImageSlot<CourtKey>()
+    /// The court surface's key: `shadow` when its drop shadow is drawn into it
+    /// (no window), not when the shadow is a sprite of its own.
+    private struct CourtSurfaceKey: Equatable {
+        var court: CourtKey
+        var shadow: Bool
+    }
+    private let courtSlot = ImageSlot<CourtSurfaceKey>()
     /// The court's drop shadow. `draft` marks the coarser one drawn while the
     /// court is drawn directly (spins, lob zooms), so it is never kept once still.
     private struct CourtShadowKey: Equatable {
@@ -1332,16 +1460,16 @@ class PickleballScreensaverView: ScreenSaverView {
     /// moves (their key changes every frame) and they are drawn directly.
     /// Call once per frame: the slots tell a moving camera from a single change
     /// by how often the key changes between requests.
-    private func courtImages(scale: CGFloat) -> (court: CachedImage, lines: CachedImage)? {
-        RenderProfiler.measure(.courtImages) { makeCourtImages(scale: scale) }
+    private func courtImages(scale: CGFloat, shadow: Bool) -> (court: CachedImage, lines: CachedImage)? {
+        RenderProfiler.measure(.courtImages) { makeCourtImages(scale: scale, shadow: shadow) }
     }
 
-    private func makeCourtImages(scale: CGFloat) -> (court: CachedImage, lines: CachedImage)? {
+    private func makeCourtImages(scale: CGFloat, shadow: Bool) -> (court: CachedImage, lines: CachedImage)? {
         let key = courtKey(scale: scale)
         let corners = courtCorners
-        let court = courtSlot.image(for: key, settle: true) {
-            RenderCache.render(region(corners, margin: courtShadowMargin), scale: scale) {
-                self.drawCourtSurface($0, corners: corners, key: key)
+        let court = courtSlot.image(for: CourtSurfaceKey(court: key, shadow: shadow), settle: true) {
+            RenderCache.render(region(corners, margin: shadow ? courtShadowMargin : 2), scale: scale) {
+                self.drawCourtSurface($0, corners: corners, key: key, shadow: shadow)
             }
         }
         let lines = courtLinesSlot.image(for: key, settle: true) {
@@ -1380,7 +1508,7 @@ class PickleballScreensaverView: ScreenSaverView {
                 }
             }
         } else {
-            let images = courtImages(scale: scale)
+            let images = courtImages(scale: scale, shadow: true)
             RenderProfiler.measure(.court) {
                 if let images {
                     RenderCache.draw(images.court, in: ctx)
@@ -1820,11 +1948,19 @@ class PickleballScreensaverView: ScreenSaverView {
         guard let base = Self.paddleImage else { return nil }
         let key = facing > 0 ? 0 : 1
         if let cached = tintedPaddleCache[key] { return cached }
+        let img = Self.makePaddleSprite(base: base, theme: theme, preset: appearancePreset, facing: facing)
+        tintedPaddleCache[key] = img
+        return img
+    }
+
+    /// A team's paddle sprite for an appearance: the tinted sprite, or on a
+    /// holiday its costume. Pure, so it can be prepared off the main thread.
+    private static func makePaddleSprite(base: CGImage, theme: Theme, preset: AppearancePreset,
+                                         facing: CGFloat) -> CGImage {
         // Holidays swap the head for a costume; the cache is cleared whenever
         // the appearance changes.
-        if let h = appearancePreset.holiday,
+        if let h = preset.holiday,
            let costume = HolidayCostumes.paddleSprite(holiday: h, base: base, team: theme.teamColor(facing: facing)) {
-            tintedPaddleCache[key] = costume
             return costume
         }
         let tint = theme.teamColor(facing: facing).withAlphaComponent(0.65)
@@ -1838,9 +1974,7 @@ class PickleballScreensaverView: ScreenSaverView {
         bctx.setBlendMode(.sourceAtop)   // keep the sprite's texture, wash with neon
         bctx.setFillColor(tint.cgColor)
         bctx.fill(rect)
-        guard let img = bctx.makeImage() else { return base }
-        tintedPaddleCache[key] = img
-        return img
+        return bctx.makeImage() ?? base
     }
 
     // Smaller copies of the tinted sprites. A paddle is drawn only 60–200
@@ -1875,7 +2009,13 @@ class PickleballScreensaverView: ScreenSaverView {
     private func paddleShadow(facing: CGFloat) -> (image: CGImage, pad: CGFloat)? {
         let key = facing > 0 ? 0 : 1
         if let cached = paddleShadowCache[key] { return cached }
-        guard let sprite = paddleSprite(facing: facing) else { return nil }
+        guard let sprite = paddleSprite(facing: facing),
+              let result = Self.makePaddleShadow(sprite) else { return nil }
+        paddleShadowCache[key] = result
+        return result
+    }
+
+    private static func makePaddleShadow(_ sprite: CGImage) -> (image: CGImage, pad: CGFloat)? {
         // Blur and offset match the old live shadow: 0.10 and (0.05, -0.06) of
         // the paddle height. The silhouette is soft, so 256 px tall is plenty.
         let h: CGFloat = 256
@@ -1893,9 +2033,7 @@ class PickleballScreensaverView: ScreenSaverView {
         bctx.interpolationQuality = .high
         bctx.draw(sprite, in: CGRect(x: pad + shift, y: pad, width: w, height: h))
         guard let image = bctx.makeImage() else { return nil }
-        let result = (image: image, pad: pad / h)
-        paddleShadowCache[key] = result
-        return result
+        return (image: image, pad: pad / h)
     }
 
     private func drawPaddle(ctx: CGContext, state: PlayerState, wz: CGFloat, side: CGFloat) {
@@ -2823,6 +2961,7 @@ class PickleballScreensaverView: ScreenSaverView {
             pendingDrawNs = 0
         }
         updateFrameStats()
+        hasShownFrame = true
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let scale = backingScale

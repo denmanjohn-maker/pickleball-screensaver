@@ -473,22 +473,23 @@ final class HolidayEffects {
 
     /// Sky decor that never moves, drawn into the view's cached background:
     /// Halloween's harvest moon, its halo and craters. (Blended every frame,
-    /// its sprite cost about a millisecond at 4K.)
-    func drawStaticSky(_ ctx: CGContext, holiday: Holiday, bounds: CGRect) {
+    /// its sprite cost about a millisecond at 4K.) Static and pure, so an
+    /// appearance's background can be prepared off the main thread.
+    static func drawStaticSky(_ ctx: CGContext, holiday: Holiday, bounds: CGRect) {
         guard holiday == .halloween else { return }
         let moon = Self.moonGeometry(bounds)
         drawMoon(ctx, center: moon.center, radius: moon.radius, scale: RenderCache.deviceScale(of: ctx))
     }
 
-    private func drawMoon(_ ctx: CGContext, center moon: CGPoint, radius mr: CGFloat, scale: CGFloat) {
+    private static func drawMoon(_ ctx: CGContext, center moon: CGPoint, radius mr: CGFloat, scale: CGFloat) {
         ctx.saveGState()
         // Shadow blur is in device pixels, so scale it to keep the halo's size
         // in points on a Retina bitmap.
-        ctx.setShadow(offset: .zero, blur: mr * 1.2 * scale, color: rgb(1, 0.85, 0.55, 0.9))
-        ctx.setFillColor(rgb(1, 0.92, 0.70))
+        ctx.setShadow(offset: .zero, blur: mr * 1.2 * scale, color: CGColor(red: 1, green: 0.85, blue: 0.55, alpha: 0.9))
+        ctx.setFillColor(CGColor(red: 1, green: 0.92, blue: 0.70, alpha: 1))
         ctx.fillEllipse(in: CGRect(x: moon.x - mr, y: moon.y - mr, width: mr * 2, height: mr * 2))
         ctx.restoreGState()
-        ctx.setFillColor(rgb(0.85, 0.72, 0.48, 0.55))
+        ctx.setFillColor(CGColor(red: 0.85, green: 0.72, blue: 0.48, alpha: 0.55))
         for (dx, dy, cr) in [(-0.35, 0.25, 0.18), (0.30, -0.20, 0.24), (0.05, 0.45, 0.10), (-0.10, -0.40, 0.12)] as [(CGFloat, CGFloat, CGFloat)] {
             ctx.fillEllipse(in: CGRect(x: moon.x + dx * mr - cr * mr, y: moon.y + dy * mr - cr * mr,
                                        width: cr * mr * 2, height: cr * mr * 2))

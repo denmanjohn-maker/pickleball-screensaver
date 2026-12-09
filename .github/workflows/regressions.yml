@@ -64,6 +64,9 @@ jobs:
           for code in 61 45 71 95; do bench 2 90 --appearance=classic --weather=$code --bench --bench-spans; done
           echo "== ambient ghosts after 35 s (classic, layer passes; clear of the minute spin) =="
           bench 4 90 --appearance=classic --ghosts --bench-warmup=35 --bench --bench-layers --bench-spans
+          echo "== an appearance rotation, switching 2 s in: every cache built on the switch frame, then prepared off the main thread =="
+          bench 4 90 --rotation=blacklight,halloween --bench-warmup=58 --bench --bench-layers --bench-spans
+          bench 4 90 --rotation=blacklight,halloween --bench-warmup=58 --bench --bench-layers --bench-spans --prepare-async
           echo "== a long Rally Painting game (after 120 s of play) =="
           bench 2 90 --appearance=rally-painting --bench-warmup=120 --bench --bench-spans
       - name: Compare appearance frames with the base branch (informational)

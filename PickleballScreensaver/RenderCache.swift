@@ -177,6 +177,13 @@ final class ImageSlot<Key: Equatable> {
         return cached
     }
 
+    /// Puts an image made elsewhere (off the main thread, ahead of time) in
+    /// the slot, as if `make` had drawn it for `key`.
+    func store(_ image: CachedImage, for key: Key) {
+        self.key = key
+        cached = image
+    }
+
     func clear() {
         key = nil
         cached = nil
@@ -294,7 +301,7 @@ enum RenderSpan: Int, CaseIterable {
     case background, holidaySky, holidayFog, weather, ghosts
     case courtImages, court, courtShadow, floorArt, courtLines, candyCane
     case bursts, ballShadow, trail, halos, paddles, paddleShadow, paddleSprite, ball, net, netDecor
-    case overlayKeys
+    case overlayKeys, overlayRail, overlayRows, overlayScore, overlayClock, overlayScanlines
 
     var label: String {
         switch self {
@@ -320,6 +327,11 @@ enum RenderSpan: Int, CaseIterable {
         case .net: return "net"
         case .netDecor: return "net-decor"
         case .overlayKeys: return "overlay-keys"
+        case .overlayRail: return "overlay-rail"
+        case .overlayRows: return "overlay-rows"
+        case .overlayScore: return "overlay-score"
+        case .overlayClock: return "overlay-clock"
+        case .overlayScanlines: return "overlay-scanlines"
         }
     }
 }
