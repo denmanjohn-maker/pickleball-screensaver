@@ -49,6 +49,9 @@
 //   --bench-warmup=SECONDS  run the simulation (no drawing) this long before timing,
 //                  e.g. 120 to bench a long Rally Painting game
 //   --ghosts       keep the ambient wallpaper ghosts in a seeded run (random spawns)
+//   --reduce-motion / --no-reduce-motion  force macOS Reduce motion on or off (it stops
+//                  the spin, lob zooms, animated skies and ghosts); a bench runs with it
+//                  off unless --reduce-motion, other runs follow the machine's setting
 //   --bench-fills  time one full-bitmap translucent fill several ways (color spaces,
 //                  stretched, unscaled, offset and tiled images; RGBA and BGRA bitmaps)
 //                  and many small shapes as one path or one path each, to show which
@@ -247,6 +250,14 @@ for a in args where a.hasPrefix("--seed=") {
 if !seeded && args.contains("--lefty") {
     view.reseed(UInt64.random(in: .min ... .max))
 }
+// Reduce motion turns off the minute spin, lob zooms, the animated skies and
+// the ghosts. A benchmark measures them whatever the machine's setting (CI
+// runners have it on); --reduce-motion / --no-reduce-motion force either way.
+if args.contains("--reduce-motion") {
+    view.reduceMotionOverride = true
+} else if args.contains("--no-reduce-motion") || bench {
+    view.reduceMotionOverride = false
+}
 if seeded { view.ambientEnabled = false }
 // Seeded runs leave the ambient ghosts out; --ghosts keeps them (their spawns are not seeded).
 if args.contains("--ghosts") { view.ambientEnabled = true }
@@ -408,7 +419,8 @@ if bench {
     // Reduce motion freezes the sky and removes the ambient ghosts, so say
     // when the machine running the bench has it on.
     let modeNote = (benchLayers ? ", layer passes" : ", one context")
-        + (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? ", Reduce motion on" : "")
+        + ((view.reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+           ? ", Reduce motion on" : "")
     print("bench \(width)x\(height) @\(renderScale)x (\(pxW)x\(pxH) px), \(frames - 1) frames from clock \(startClock + benchWarmup)\(warmupNote)\(modeNote)")
     func pad(_ text: String, _ n: Int) -> String {
         text.count >= n ? text : text + String(repeating: " ", count: n - text.count)

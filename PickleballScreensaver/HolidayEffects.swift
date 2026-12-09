@@ -792,14 +792,12 @@ final class HolidayEffects {
         // The pattern repeats every two dashes; keep the phase small as time grows.
         ctx.setLineDash(phase: -(time * dash * 0.8).truncatingRemainder(dividingBy: dash * 2),
                         lengths: [dash, dash])
-        // One stroke per line: as one path the eight lines span the court's
-        // whole box, which CoreGraphics rasterizes. The dash pattern restarts
-        // at every subpath either way, so the stripes are the same.
-        for (a, b) in segments {
-            ctx.move(to: a)
-            ctx.addLine(to: b)
-            ctx.strokePath()
-        }
+        // One stroke for all the lines: they cross at the corners and the
+        // kitchen and service-line junctions, where separate strokes would
+        // blend twice. (Separately they were also slower: most of these lines
+        // span the court's box on their own.)
+        for (a, b) in segments { ctx.move(to: a); ctx.addLine(to: b) }
+        ctx.strokePath()
     }
 
     // MARK: Net decorations (drawn with the net)

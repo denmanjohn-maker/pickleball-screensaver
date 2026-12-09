@@ -49,6 +49,9 @@ final class PictureReveal {
     /// two changes in a row mean the camera is moving (spin, lob zoom).
     private var lastCorners: [CGPoint]?
     private var cornersChanged = false
+    /// Pixels per point the last draw warped at (half the device scale while
+    /// the camera moves).
+    private(set) var warpScale: CGFloat?
     private var revealedCache: (key: CacheKey, image: CGImage, rect: CGRect)?
     private var fullCache: [Int: (key: CacheKey, image: CGImage, rect: CGRect)] = [:]
 
@@ -100,6 +103,7 @@ final class PictureReveal {
         fullCache.removeAll()
         lastCorners = nil
         cornersChanged = false
+        warpScale = nil
     }
 
     /// Drops every image associated with the current source. Used when the
@@ -178,6 +182,7 @@ final class PictureReveal {
         lastCorners = corners
         cornersChanged = changed
         let scale = moving ? deviceScale / 2 : deviceScale
+        warpScale = scale
         if let fade = outgoing {
             let alpha = smoothstep(fade.remaining / Self.crossFadeDuration)
             if alpha >= 1.0 / 255,

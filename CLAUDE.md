@@ -85,6 +85,9 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
   line splits the first frame (every cache built) the same way, in ms, spans ≥ 1 ms.
 - `--bench-warmup=SECONDS` — simulate (no drawing) before timing, e.g. 120 for a long
   Rally Painting game; `--ghosts` keeps the ambient ghosts in a seeded run
+- `--reduce-motion` / `--no-reduce-motion` — force macOS Reduce motion (it stops the
+  spin, lob zooms, animated skies and ghosts). Benches run with it off unless
+  `--reduce-motion` (CI runners have it on); other runs follow the machine's setting
 - `--render-scale=N` — bench only: draw into a bitmap N× the view size (0.25–4)
 - `--bench-fills` — time one full-screen translucent fill and image blit several ways
   (color spaces; stretched, unscaled, half-pixel and tiled images; RGBA and BGRA bitmaps),

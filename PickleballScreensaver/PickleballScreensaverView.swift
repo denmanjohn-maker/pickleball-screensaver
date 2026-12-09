@@ -400,6 +400,9 @@ class PickleballScreensaverView: ScreenSaverView {
     /// macOS Reduce motion, read once per step: the projection asks for it
     /// hundreds of times a frame.
     private var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    /// Overrides macOS Reduce motion (preview harness: a benchmark measures
+    /// the spin, zooms and animated skies whatever the machine's setting).
+    var reduceMotionOverride: Bool?
 
     private var rotates: Bool {
         courtMotion != .still && !reduceMotion
@@ -515,7 +518,7 @@ class PickleballScreensaverView: ScreenSaverView {
         if let next = appearanceRotation?.advanceIfNeeded(at: now) {
             applyAppearance(next)
         }
-        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        reduceMotion = reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         atmosphereTime += dt
         if ambientEnabled && !reduceMotion { updateGhosts(dt: dt) }
         else { ghosts.removeAll() }
