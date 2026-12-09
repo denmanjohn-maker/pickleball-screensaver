@@ -1762,14 +1762,16 @@ class PickleballScreensaverView: ScreenSaverView {
         // offset in screen space and then posed like the paddle.
         let sprite = paddleSprite(facing: side)
         if sprite != nil, let shadow = paddleShadow(facing: side) {
-            ctx.saveGState()
-            ctx.translateBy(x: pivot.x + 0.05 * hPx, y: pivot.y - 0.06 * hPx)
-            ctx.rotate(by: phi)
-            if flipped { ctx.scaleBy(x: -1, y: 1) }
-            let pad = shadow.pad * hPx
-            ctx.interpolationQuality = .medium
-            ctx.draw(shadow.image, in: spriteRect.insetBy(dx: -pad, dy: -pad))
-            ctx.restoreGState()
+            RenderProfiler.measure(.paddleShadow) {
+                ctx.saveGState()
+                ctx.translateBy(x: pivot.x + 0.05 * hPx, y: pivot.y - 0.06 * hPx)
+                ctx.rotate(by: phi)
+                if flipped { ctx.scaleBy(x: -1, y: 1) }
+                let pad = shadow.pad * hPx
+                ctx.interpolationQuality = .medium
+                ctx.draw(shadow.image, in: spriteRect.insetBy(dx: -pad, dy: -pad))
+                ctx.restoreGState()
+            }
         }
 
         ctx.saveGState()
@@ -1779,8 +1781,10 @@ class PickleballScreensaverView: ScreenSaverView {
             ctx.scaleBy(x: -1, y: 1)
         }
         if let img = sprite {
-            ctx.interpolationQuality = .high
-            ctx.draw(img, in: spriteRect)
+            RenderProfiler.measure(.paddleSprite) {
+                ctx.interpolationQuality = .high
+                ctx.draw(img, in: spriteRect)
+            }
         } else {
             ctx.setShadow(offset: CGSize(width: 0.05 * hPx, height: -0.06 * hPx),
                           blur: 0.10 * hPx,

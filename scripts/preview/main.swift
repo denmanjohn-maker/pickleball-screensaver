@@ -48,6 +48,8 @@
 //   --bench-warmup=SECONDS  run the simulation (no drawing) this long before timing,
 //                  e.g. 120 to bench a long Rally Painting game
 //   --ghosts       keep the ambient wallpaper ghosts in a seeded run (random spawns)
+//   --bench-fills  time one full-bitmap translucent fill several ways (color spaces, an
+//                  image) to show which CoreGraphics paths are fast, then exit
 //   --render-scale=N  bench only: draw into a bitmap N times the view size (0.25–4),
 //                  e.g. 2 for a Retina backing store or 0.5 for a reduced-resolution pass
 import AppKit
@@ -250,6 +252,48 @@ if args.contains("--widgets") || flagValue("widgets") != nil {
     }
     let start = dateBase.map { Date(timeIntervalSince1970: $0 + startClock) } ?? Date()
     view.setPreviewWidgets(metro: metro, date: start)
+}
+
+// Fill microbenchmark: the same translucent full-bitmap fill through each color
+// path, to see which ones CoreGraphics converts per pixel.
+if args.contains("--bench-fills") {
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                              bytesPerRow: 0, space: space,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+        fatalError("failed to create bitmap context")
+    }
+    let rect = CGRect(x: 0, y: 0, width: width, height: height)
+    let generic = CGColor(red: 0.4, green: 1, blue: 0.45, alpha: 0.1)
+    let converted = generic.converted(to: space, intent: .defaultIntent, options: nil) ?? generic
+    let srgb = CGColor(srgbRed: 0.4, green: 1, blue: 0.45, alpha: 0.1)
+    var pixel: [UInt8] = [26, 26, 26, 26]
+    let image: CGImage? = pixel.withUnsafeMutableBytes { buffer in
+        CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+    }
+    func time(_ label: String, _ body: () -> Void) -> String {
+        body()   // warm up
+        let runs = 10
+        let start = DispatchTime.now().uptimeNanoseconds
+        for _ in 0..<runs { body() }
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000 / Double(runs)
+        return "\(label) \(String(format: "%.2f", ms))"
+    }
+    let results = [
+        time("generic-cgcolor") { ctx.setFillColor(generic); ctx.fill(rect) },
+        time("setFillColor-rgb") { ctx.setFillColor(red: 0.4, green: 1, blue: 0.45, alpha: 0.1); ctx.fill(rect) },
+        time("converted-srgb") { ctx.setFillColor(converted); ctx.fill(rect) },
+        time("srgb-cgcolor") { ctx.setFillColor(srgb); ctx.fill(rect) },
+        time("stretched-image") { if let image { ctx.draw(image, in: rect) } },
+        time("stretched-image-none") {
+            ctx.saveGState(); ctx.interpolationQuality = .none
+            if let image { ctx.draw(image, in: rect) }
+            ctx.restoreGState()
+        },
+    ]
+    print("fills \(width)x\(height) ms: " + results.joined(separator: ", "))
+    exit(0)
 }
 
 // Benchmark: time the simulation step and the full-frame draw separately.

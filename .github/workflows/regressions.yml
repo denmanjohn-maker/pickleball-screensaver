@@ -46,6 +46,8 @@ jobs:
           }
           build "-O -whole-module-optimization" "$RUNNER_TEMP/bench-opt"
           bench() { "$RUNNER_TEMP/bench-opt" "$RUNNER_TEMP/bench" "$@" --seed=42 --size=3840x2160; }
+          echo "== fill paths (ms for one full-screen translucent fill) =="
+          bench 1 90 --bench-fills
           echo "== steady play, one context (window = sky + scene + overlay keys; comp = blits a window composites) =="
           bench 2 90 --bench-all --bench-spans
           echo "== steady play, drawn the way the window path draws (separate cleared sky and scene layers) =="

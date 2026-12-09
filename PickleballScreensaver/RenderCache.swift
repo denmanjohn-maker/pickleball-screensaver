@@ -221,11 +221,12 @@ extension CALayer {
 
 /// Regions of the frame the benchmark can time on their own. Spans may nest
 /// (the holiday sky contains its fog and moon; the court contains its shadow
-/// when it is drawn directly), so they don't add up to the pass totals.
+/// when it is drawn directly; paddles contain their shadow and sprite draws),
+/// so they don't add up to the pass totals.
 enum RenderSpan: Int, CaseIterable {
     case holidaySky, holidayFog, holidayMoon, weather, ghosts
     case court, courtShadow, floorArt, courtLines, candyCane
-    case bursts, ballShadow, trail, halos, paddles, ball, net, netDecor
+    case bursts, ballShadow, trail, halos, paddles, paddleShadow, paddleSprite, ball, net, netDecor
     case overlayKeys
 
     var label: String {
@@ -245,6 +246,8 @@ enum RenderSpan: Int, CaseIterable {
         case .trail: return "trail"
         case .halos: return "halos"
         case .paddles: return "paddles"
+        case .paddleShadow: return "paddle-shadow"
+        case .paddleSprite: return "paddle-sprite"
         case .ball: return "ball"
         case .net: return "net"
         case .netDecor: return "net-decor"
