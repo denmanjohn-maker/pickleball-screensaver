@@ -81,7 +81,8 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
   only their cache keys are checked
 - `--bench-spans` — also print the mean ms of each `RenderSpan` (fog, weather, court,
   lines, paddles, net decor, …); spans nest, so they don't sum to the passes. Wrap new
-  per-frame drawing in `RenderProfiler.measure(_:)` so it shows up here.
+  per-frame drawing in `RenderProfiler.measure(_:)` so it shows up here. A `cold spans`
+  line splits the first frame (every cache built) the same way, in ms, spans ≥ 1 ms.
 - `--bench-warmup=SECONDS` — simulate (no drawing) before timing, e.g. 120 for a long
   Rally Painting game; `--ghosts` keeps the ambient ghosts in a seeded run
 - `--render-scale=N` — bench only: draw into a bitmap N× the view size (0.25–4)

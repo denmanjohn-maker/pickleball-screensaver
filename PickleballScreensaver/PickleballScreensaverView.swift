@@ -1059,8 +1059,10 @@ class PickleballScreensaverView: ScreenSaverView {
         let state = atmosphere ?? currentAtmosphere()
         let key = BaseKey(generation: cacheGeneration, size: bounds.size, scale: scale,
                           period: state.period, condition: state.condition)
-        return baseSlot.image(for: key) {
-            RenderCache.render(bounds, scale: scale) { self.drawStaticBackground($0, rect: self.bounds) }
+        return RenderProfiler.measure(.background) {
+            baseSlot.image(for: key) {
+                RenderCache.render(bounds, scale: scale) { self.drawStaticBackground($0, rect: self.bounds) }
+            }
         }
     }
 
@@ -1273,6 +1275,10 @@ class PickleballScreensaverView: ScreenSaverView {
     /// Call once per frame: the slots tell a moving camera from a single change
     /// by how often the key changes between requests.
     private func courtImages(scale: CGFloat) -> (court: CachedImage, lines: CachedImage)? {
+        RenderProfiler.measure(.courtImages) { makeCourtImages(scale: scale) }
+    }
+
+    private func makeCourtImages(scale: CGFloat) -> (court: CachedImage, lines: CachedImage)? {
         let key = courtKey(scale: scale)
         let corners = courtCorners
         let court = courtSlot.image(for: key, settle: true) {

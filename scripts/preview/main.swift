@@ -455,12 +455,17 @@ if bench {
         var drawTimes: [Double] = [], stepTimes: [Double] = []
         drawTimes.reserveCapacity(frames); stepTimes.reserveCapacity(frames)
         var passTotals = [Double](repeating: 0, count: 5)
+        var coldSpans: [UInt64] = []
         for frame in 0..<frames {
             clock += 1.0 / Double(fps)
             if let dateBase { view.previewDate = Date(timeIntervalSince1970: dateBase + clock) }
             // The first frame builds the caches; time it, but keep it out of the
             // steady-state figures and spans.
-            if frame == 1 { RenderProfiler.reset() }
+            if frame == 0 { RenderProfiler.reset() }
+            if frame == 1 {
+                coldSpans = RenderProfiler.totalNs
+                RenderProfiler.reset()
+            }
             let t0 = DispatchTime.now().uptimeNanoseconds
             view.step(now: clock, dt: 1 / CGFloat(fps))
             let t1 = DispatchTime.now().uptimeNanoseconds
@@ -491,12 +496,17 @@ if bench {
         print(pad(name, 22) + row)
         if countLobs { print("    lobs: \(lobs) in the timed frames; \(lobNote)") }
         if benchSpans {
-            let spans = RenderSpan.allCases
-                .map { (label: $0.label, value: ms(RenderProfiler.totalNs[$0.rawValue]) / steady) }
-                .filter { $0.value >= 0.005 }
-                .sorted { $0.value > $1.value }
-                .map { "\($0.label) \(String(format: "%.2f", $0.value))" }
-            print("    spans: " + (spans.isEmpty ? "none" : spans.joined(separator: ", ")))
+            func line(_ totals: [UInt64], per divisor: Double, floor: Double) -> String {
+                let spans = RenderSpan.allCases
+                    .map { (label: $0.label, value: ms(totals[$0.rawValue]) / divisor) }
+                    .filter { $0.value >= floor }
+                    .sorted { $0.value > $1.value }
+                    .map { "\($0.label) \(String(format: "%.2f", $0.value))" }
+                return spans.isEmpty ? "none" : spans.joined(separator: ", ")
+            }
+            print("    spans: " + line(RenderProfiler.totalNs, per: steady, floor: 0.005))
+            // The first frame builds every cache: where its time went
+            if !coldSpans.isEmpty { print("    cold spans: " + line(coldSpans, per: 1, floor: 1)) }
         }
     }
     view.simStats = priorSink
