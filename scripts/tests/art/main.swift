@@ -475,6 +475,38 @@ check(reveal.coverage == 0 && reveal.finale == nil && reveal.photo != nil, "Rese
 reveal.clearPhotoSource()
 check(reveal.photo == nil && reveal.wantsPhoto, "Changing picture sources retained personal image state")
 
+// While the corners change on consecutive draws (a spin or lob zoom) the warp
+// renders at half resolution; the first draw with still corners is back at
+// full resolution and matches a fresh render. reset() forgets the motion.
+func scratchedReveal() -> PictureReveal {
+    let r = PictureReveal()
+    r.offer(blue)
+    for i in 0...60 {
+        r.update(frame: frame(i + 1, ball: Vec3(x: -0.8 + 1.6 * CGFloat(i) / 60, y: 0.3, z: 0.5)), dt: 1 / 60)
+    }
+    return r
+}
+func revealCorners(_ k: CGFloat) -> [CGPoint] {
+    [CGPoint(x: 60 + k, y: 20), CGPoint(x: 260 + k, y: 20), CGPoint(x: 220, y: 160), CGPoint(x: 100, y: 160)]
+}
+let movingReveal = scratchedReveal()
+var warpScales: [CGFloat?] = []
+for k in 0..<4 {
+    _ = bitmap { movingReveal.draw($0, corners: revealCorners(CGFloat(k) * 4), scale: 1) }
+    warpScales.append(movingReveal.warpScale)
+}
+check(warpScales == [1, 1, 0.5, 0.5], "Moving Picture Reveal warps not at half resolution: \(warpScales)")
+let settledReveal = bitmap { movingReveal.draw($0, corners: revealCorners(12), scale: 1) }
+check(movingReveal.warpScale == 1, "Still Picture Reveal warp not back at full resolution")
+let freshReveal = scratchedReveal()
+check(settledReveal == bitmap { freshReveal.draw($0, corners: revealCorners(12), scale: 1) },
+      "Picture Reveal after motion differs from a fresh full-resolution render")
+_ = bitmap { movingReveal.draw($0, corners: revealCorners(40), scale: 1) }
+movingReveal.reset()
+check(movingReveal.warpScale == nil, "Reset kept the Picture Reveal warp scale")
+for k in 0..<2 { _ = bitmap { movingReveal.draw($0, corners: revealCorners(CGFloat(k) * 4), scale: 1) } }
+check(movingReveal.warpScale == 1, "Picture Reveal motion carried across reset()")
+
 func revealRender(_ picture: CGImage) -> Data {
     let view = artView(.pictureReveal)
     view.previewPicture = picture

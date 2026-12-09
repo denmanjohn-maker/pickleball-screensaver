@@ -595,31 +595,50 @@ final class HolidayEffects {
             ctx.setFillColor(rgb(1, 1, 0.9, 0.35 * (1 - k / 0.25)))
             ctx.fillEllipse(in: CGRect(x: center.x - flash, y: center.y - flash, width: flash * 2, height: flash * 2))
         }
-        // Sparks come in two tints; each tint's streaks and tips go out as one
-        // stroke and one fill (they never overlap, so it looks the same as one
-        // draw call per spark at a fraction of the cost).
+        // Sparks come in two tints. While the burst is small, each tint's
+        // streaks and tips go out as one stroke and one fill. Once it has
+        // spread so far that no two shapes touch, each goes out on its own:
+        // a path spanning the whole burst is rasterized over its bounding box,
+        // which costs more than the extra calls (see --bench-fills' paths).
+        let lineWidth = max(1.2, scale * 0.0045)
+        let maxTip = max(1, scale * 0.0042) * 1.2
+        let chord = 2 * sin(.pi / CGFloat(f.sparks))   // between neighbors, per unit radius
+        let apart = radius * 0.72 * chord > lineWidth + 2 && radius * chord > maxTip * 2 + 2
         let streaks = [CGMutablePath(), CGMutablePath()]
         let tips = [CGMutablePath(), CGMutablePath()]
+        let streakColors = [fireworkColor(f.tint, 0.9 * fade), fireworkColor(f.tint + 1, 0.9 * fade)]
+        let tipColors = [fireworkColor(f.tint, fade), fireworkColor(f.tint + 1, fade)]
+        ctx.setLineWidth(lineWidth)
         for s in 0..<f.sparks {
             let a = CGFloat(s) / CGFloat(f.sparks) * .pi * 2 + CGFloat(f.tint)
             let tip = CGPoint(x: center.x + cos(a) * radius, y: center.y + sin(a) * radius - droop)
             let tail = CGPoint(x: center.x + cos(a) * radius * 0.72, y: center.y + sin(a) * radius * 0.72 - droop * 0.6)
             let group = s.isMultiple(of: 3) ? 1 : 0
-            streaks[group].move(to: tail)
-            streaks[group].addLine(to: tip)
             let twinkle = 0.5 + 0.5 * sin(f.age * 25 + CGFloat(s))
             let r = max(1, scale * 0.0042) * (0.6 + 0.6 * twinkle)
-            tips[group].addEllipse(in: CGRect(x: tip.x - r, y: tip.y - r, width: r * 2, height: r * 2))
+            let dot = CGRect(x: tip.x - r, y: tip.y - r, width: r * 2, height: r * 2)
+            if apart {
+                ctx.setStrokeColor(streakColors[group])
+                ctx.move(to: tail)
+                ctx.addLine(to: tip)
+                ctx.strokePath()
+                ctx.setFillColor(tipColors[group])
+                ctx.fillEllipse(in: dot)
+            } else {
+                streaks[group].move(to: tail)
+                streaks[group].addLine(to: tip)
+                tips[group].addEllipse(in: dot)
+            }
         }
-        ctx.setLineWidth(max(1.2, scale * 0.0045))
-        for group in 0..<2 {
-            let tint = f.tint + group
-            ctx.setStrokeColor(fireworkColor(tint, 0.9 * fade))
-            ctx.addPath(streaks[group])
-            ctx.strokePath()
-            ctx.setFillColor(fireworkColor(tint, fade))
-            ctx.addPath(tips[group])
-            ctx.fillPath()
+        if !apart {
+            for group in 0..<2 {
+                ctx.setStrokeColor(streakColors[group])
+                ctx.addPath(streaks[group])
+                ctx.strokePath()
+                ctx.setFillColor(tipColors[group])
+                ctx.addPath(tips[group])
+                ctx.fillPath()
+            }
         }
         ctx.restoreGState()
     }
@@ -773,6 +792,10 @@ final class HolidayEffects {
         // The pattern repeats every two dashes; keep the phase small as time grows.
         ctx.setLineDash(phase: -(time * dash * 0.8).truncatingRemainder(dividingBy: dash * 2),
                         lengths: [dash, dash])
+        // One stroke for all the lines: they cross at the corners and the
+        // kitchen and service-line junctions, where separate strokes would
+        // blend twice. (Separately they were also slower: most of these lines
+        // span the court's box on their own.)
         for (a, b) in segments { ctx.move(to: a); ctx.addLine(to: b) }
         ctx.strokePath()
     }

@@ -400,6 +400,9 @@ class PickleballScreensaverView: ScreenSaverView {
     /// macOS Reduce motion, read once per step: the projection asks for it
     /// hundreds of times a frame.
     private var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    /// Overrides macOS Reduce motion (preview harness: a benchmark measures
+    /// the spin, zooms and animated skies whatever the machine's setting).
+    var reduceMotionOverride: Bool?
 
     private var rotates: Bool {
         courtMotion != .still && !reduceMotion
@@ -515,7 +518,7 @@ class PickleballScreensaverView: ScreenSaverView {
         if let next = appearanceRotation?.advanceIfNeeded(at: now) {
             applyAppearance(next)
         }
-        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        reduceMotion = reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         atmosphereTime += dt
         if ambientEnabled && !reduceMotion { updateGhosts(dt: dt) }
         else { ghosts.removeAll() }
@@ -1059,8 +1062,10 @@ class PickleballScreensaverView: ScreenSaverView {
         let state = atmosphere ?? currentAtmosphere()
         let key = BaseKey(generation: cacheGeneration, size: bounds.size, scale: scale,
                           period: state.period, condition: state.condition)
-        return baseSlot.image(for: key) {
-            RenderCache.render(bounds, scale: scale) { self.drawStaticBackground($0, rect: self.bounds) }
+        return RenderProfiler.measure(.background) {
+            baseSlot.image(for: key) {
+                RenderCache.render(bounds, scale: scale) { self.drawStaticBackground($0, rect: self.bounds) }
+            }
         }
     }
 
@@ -1273,6 +1278,10 @@ class PickleballScreensaverView: ScreenSaverView {
     /// Call once per frame: the slots tell a moving camera from a single change
     /// by how often the key changes between requests.
     private func courtImages(scale: CGFloat) -> (court: CachedImage, lines: CachedImage)? {
+        RenderProfiler.measure(.courtImages) { makeCourtImages(scale: scale) }
+    }
+
+    private func makeCourtImages(scale: CGFloat) -> (court: CachedImage, lines: CachedImage)? {
         let key = courtKey(scale: scale)
         let corners = courtCorners
         let court = courtSlot.image(for: key, settle: true) {

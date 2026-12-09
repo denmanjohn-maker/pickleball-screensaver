@@ -49,6 +49,9 @@
 //   --bench-warmup=SECONDS  run the simulation (no drawing) this long before timing,
 //                  e.g. 120 to bench a long Rally Painting game
 //   --ghosts       keep the ambient wallpaper ghosts in a seeded run (random spawns)
+//   --reduce-motion / --no-reduce-motion  force macOS Reduce motion on or off (it stops
+//                  the spin, lob zooms, animated skies and ghosts); a bench runs with it
+//                  off unless --reduce-motion, other runs follow the machine's setting
 //   --bench-fills  time one full-bitmap translucent fill several ways (color spaces,
 //                  stretched, unscaled, offset and tiled images; RGBA and BGRA bitmaps)
 //                  and many small shapes as one path or one path each, to show which
@@ -247,6 +250,14 @@ for a in args where a.hasPrefix("--seed=") {
 if !seeded && args.contains("--lefty") {
     view.reseed(UInt64.random(in: .min ... .max))
 }
+// Reduce motion turns off the minute spin, lob zooms, the animated skies and
+// the ghosts. A benchmark measures them whatever the machine's setting (CI
+// runners have it on); --reduce-motion / --no-reduce-motion force either way.
+if args.contains("--reduce-motion") {
+    view.reduceMotionOverride = true
+} else if args.contains("--no-reduce-motion") || bench {
+    view.reduceMotionOverride = false
+}
 if seeded { view.ambientEnabled = false }
 // Seeded runs leave the ambient ghosts out; --ghosts keeps them (their spawns are not seeded).
 if args.contains("--ghosts") { view.ambientEnabled = true }
@@ -405,7 +416,11 @@ if bench {
         ? AppearancePreset.allCases.filter { $0 != .holidayAuto } : [nil]
     let warmupSteps = Int((benchWarmup * Double(fps)).rounded())
     let warmupNote = benchWarmup > 0 ? " after \(benchWarmup) s of play" : ""
-    let modeNote = benchLayers ? ", layer passes" : ", one context"
+    // Reduce motion freezes the sky and removes the ambient ghosts, so say
+    // when the machine running the bench has it on.
+    let modeNote = (benchLayers ? ", layer passes" : ", one context")
+        + ((view.reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+           ? ", Reduce motion on" : "")
     print("bench \(width)x\(height) @\(renderScale)x (\(pxW)x\(pxH) px), \(frames - 1) frames from clock \(startClock + benchWarmup)\(warmupNote)\(modeNote)")
     func pad(_ text: String, _ n: Int) -> String {
         text.count >= n ? text : text + String(repeating: " ", count: n - text.count)
@@ -452,12 +467,17 @@ if bench {
         var drawTimes: [Double] = [], stepTimes: [Double] = []
         drawTimes.reserveCapacity(frames); stepTimes.reserveCapacity(frames)
         var passTotals = [Double](repeating: 0, count: 5)
+        var coldSpans: [UInt64] = []
         for frame in 0..<frames {
             clock += 1.0 / Double(fps)
             if let dateBase { view.previewDate = Date(timeIntervalSince1970: dateBase + clock) }
             // The first frame builds the caches; time it, but keep it out of the
             // steady-state figures and spans.
-            if frame == 1 { RenderProfiler.reset() }
+            if frame == 0 { RenderProfiler.reset() }
+            if frame == 1 {
+                coldSpans = RenderProfiler.totalNs
+                RenderProfiler.reset()
+            }
             let t0 = DispatchTime.now().uptimeNanoseconds
             view.step(now: clock, dt: 1 / CGFloat(fps))
             let t1 = DispatchTime.now().uptimeNanoseconds
@@ -488,12 +508,17 @@ if bench {
         print(pad(name, 22) + row)
         if countLobs { print("    lobs: \(lobs) in the timed frames; \(lobNote)") }
         if benchSpans {
-            let spans = RenderSpan.allCases
-                .map { (label: $0.label, value: ms(RenderProfiler.totalNs[$0.rawValue]) / steady) }
-                .filter { $0.value >= 0.005 }
-                .sorted { $0.value > $1.value }
-                .map { "\($0.label) \(String(format: "%.2f", $0.value))" }
-            print("    spans: " + (spans.isEmpty ? "none" : spans.joined(separator: ", ")))
+            func line(_ totals: [UInt64], per divisor: Double, floor: Double) -> String {
+                let spans = RenderSpan.allCases
+                    .map { (label: $0.label, value: ms(totals[$0.rawValue]) / divisor) }
+                    .filter { $0.value >= floor }
+                    .sorted { $0.value > $1.value }
+                    .map { "\($0.label) \(String(format: "%.2f", $0.value))" }
+                return spans.isEmpty ? "none" : spans.joined(separator: ", ")
+            }
+            print("    spans: " + line(RenderProfiler.totalNs, per: steady, floor: 0.005))
+            // The first frame builds every cache: where its time went
+            if !coldSpans.isEmpty { print("    cold spans: " + line(coldSpans, per: 1, floor: 1)) }
         }
     }
     view.simStats = priorSink
