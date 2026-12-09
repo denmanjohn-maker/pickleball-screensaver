@@ -54,12 +54,16 @@ jobs:
           bench 2 90 --bench-all --bench-layers
           echo "== through a turntable spin =="
           bench 4 59 --motion=standard --bench-all --bench-spans
+          echo "== through a turntable spin, drawn the way the window path draws =="
+          bench 4 59 --motion=standard --bench-all --bench-layers --bench-spans
           echo "== lob zooms (timing starts at the first lob after 10 s; each row counts its lobs) =="
           bench 4 90 --force-lob --bench-warmup=10 --bench-all --bench-spans
+          echo "== lob zooms, drawn the way the window path draws =="
+          bench 4 90 --force-lob --bench-warmup=10 --bench-all --bench-layers --bench-spans
           echo "== weather: rain, fog, snow, storm (classic) =="
           for code in 61 45 71 95; do bench 2 90 --appearance=classic --weather=$code --bench --bench-spans; done
-          echo "== ambient ghosts after 30 s (classic, layer passes) =="
-          bench 4 90 --appearance=classic --ghosts --bench-warmup=30 --bench --bench-layers --bench-spans
+          echo "== ambient ghosts after 35 s (classic, layer passes; clear of the minute spin) =="
+          bench 4 90 --appearance=classic --ghosts --bench-warmup=35 --bench --bench-layers --bench-spans
           echo "== a long Rally Painting game (after 120 s of play) =="
           bench 2 90 --appearance=rally-painting --bench-warmup=120 --bench --bench-spans
       - name: Compare appearance frames with the base branch (informational)

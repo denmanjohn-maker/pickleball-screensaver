@@ -74,6 +74,31 @@ enum RenderCache {
         }
     }
 
+    /// Renders only the glow that `body`'s drawing would cast as one group (a
+    /// transparency layer with a shadow), without the drawing itself: the
+    /// group is drawn in a second bitmap half to the right and its shadow is
+    /// offset back into the left half, which is kept. `area` must hold the
+    /// drawing and its glow; `blur` is in view points.
+    static func glow(_ area: CGRect, blur: CGFloat, color: CGColor, scale: CGFloat,
+                     _ body: (CGContext) -> Void) -> CachedImage? {
+        let r = area.integral
+        let shift = r.width
+        guard let both = render(CGRect(x: r.minX, y: r.minY, width: r.width * 2, height: r.height),
+                                scale: scale, { ctx in
+            ctx.setShadow(offset: CGSize(width: -shift * scale, height: 0), blur: blur * scale, color: color)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.translateBy(x: shift, y: 0)
+            body(ctx)
+            ctx.endTransparencyLayer()
+        }) else { return nil }
+        let w = Int(ceil(r.width * scale))
+        guard let image = both.image.cropping(to: CGRect(x: 0, y: 0, width: w, height: both.image.height))
+        else { return nil }
+        return CachedImage(image: image,
+                           rect: CGRect(x: r.minX, y: r.minY, width: CGFloat(w) / scale, height: both.rect.height),
+                           scale: scale)
+    }
+
     static func draw(_ cached: CachedImage, in ctx: CGContext, alpha: CGFloat = 1) {
         guard alpha > 0 else { return }
         if alpha < 1 {
@@ -93,11 +118,20 @@ enum RenderCache {
 /// in its pass.
 struct CompositeSprite {
     /// Where the sprite stacks among the view's layers (`zPosition`).
-    enum Band: Int {
-        case underSky = -9   // above the background, under the sky layer
-        case overSky = -7    // above the sky layer, under the court
+    enum Band {
+        case underSky     // above the background, under the sky layer
+        case overSky      // above the sky layer, under the court
+        case underCourt   // above the over-sky sprites, under the court surface
+        case underLines   // above the court surface and floor art, under the lines
 
-        var zPosition: CGFloat { CGFloat(rawValue) }
+        var zPosition: CGFloat {
+            switch self {
+            case .underSky: return -9
+            case .overSky: return -7
+            case .underCourt: return -6.5
+            case .underLines: return -4.5
+            }
+        }
     }
     let id: String
     let image: CachedImage
