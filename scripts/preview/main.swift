@@ -19,6 +19,8 @@
 //   --appearance=NAME  classic|blacklight|living-court|ink-and-paper|rally-painting|sun-faded-rec-league|saturday-broadcast|picture-reveal|
 //                      valentines|halloween|christmas|fourth-of-july|holiday-auto
 //   --rotation=classic,blacklight  rotate selected appearances; --rotation-minutes=N
+//   --prepare-async  prepare a new appearance off the main thread and switch once it is
+//                  ready, as a window does (frames then depend on thread timing; for benches)
 //   --date=YYYY-MM-DD  synthetic calendar date (UTC) for the clock, daily drill and Holiday Auto
 //   --weather=CODE [--day|--night] [--local-time=HH:MM]  synthetic ambience
 //   --widgets[=METRO]  show the weather and tournament cards with fixed sample data
@@ -169,6 +171,7 @@ if let value = flagValue("rotation") {
     guard minutes > 0 else { usageError("--rotation-minutes must be positive") }
     view.setAppearanceRotation(presets, intervalMinutes: minutes, startingAt: startClock)
 }
+view.preparesAppearanceAsync = args.contains("--prepare-async")
 // The synthetic date: seeded runs default to a fixed day so screenshots repeat
 var dateBase: TimeInterval?
 if let value = flagValue("date") {
@@ -468,6 +471,10 @@ if bench {
         drawTimes.reserveCapacity(frames); stepTimes.reserveCapacity(frames)
         var passTotals = [Double](repeating: 0, count: 5)
         var coldSpans: [UInt64] = []
+        // Appearance switches in the timed frames (a rotation): the frame that
+        // switched and what it cost.
+        var shownPreset = view.appearancePreset
+        var switches: [String] = []
         for frame in 0..<frames {
             clock += 1.0 / Double(fps)
             if let dateBase { view.previewDate = Date(timeIntervalSince1970: dateBase + clock) }
@@ -491,6 +498,11 @@ if bench {
             }
             let t2 = DispatchTime.now().uptimeNanoseconds
             stepTimes.append(ms(t1 - t0)); drawTimes.append(ms(t2 - t1))
+            if view.appearancePreset != shownPreset {
+                shownPreset = view.appearancePreset
+                switches.append(String(format: "%@ at frame %d: step %.1f ms, draw %.1f ms",
+                                       shownPreset.rawValue, frame, ms(t1 - t0), ms(t2 - t1)))
+            }
             if frame > 0 {
                 for (i, v) in view.lastPassMs.enumerated() { passTotals[i] += v }
             }
@@ -507,6 +519,7 @@ if bench {
                          windowMs, compositeMs, p[0], p[1], p[2], p[3], p[4])
         print(pad(name, 22) + row)
         if countLobs { print("    lobs: \(lobs) in the timed frames; \(lobNote)") }
+        for note in switches { print("    switched to " + note) }
         if benchSpans {
             func line(_ totals: [UInt64], per divisor: Double, floor: Double) -> String {
                 let spans = RenderSpan.allCases

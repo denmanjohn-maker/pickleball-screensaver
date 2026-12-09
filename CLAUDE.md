@@ -50,6 +50,9 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
 - `--date=YYYY-MM-DD` — synthetic calendar date (UTC) for the clock, daily drill, and
   Holiday Auto's month (seeded runs otherwise use a fixed October day)
 - `--rotation=classic,blacklight,…` / `--rotation-minutes=N` — synthetic appearance rotation
+- `--prepare-async` — prepare a new appearance off the main thread and switch when it
+  is ready, as a window does (for benches: frames then depend on thread timing). A
+  bench prints the frame and cost of each switch in its timed frames
 - `--weather=CODE --local-time=HH:MM [--day|--night]` — synthetic atmosphere
 - `--widgets[=METRO]` — weather and tournament cards with fixed sample data (no
   network) for a tracked metro (default Dallas); the sample weather leaves the
@@ -146,8 +149,14 @@ their cache key does, moved and faded by the compositor; only the sky, scene and
 court's box, its `bounds` origin set so it draws in view coordinates. While the
 camera moves (`ImageSlot.settle` returns nil) the court and line layers hide: the
 floor layer draws the court surface (and any floor art), the scene pass strokes the
-lines, and the court's drop shadow and the glow themes' line glow become reduced-
-resolution `CompositeSprite`s the compositor stretches (`courtMotionSprites`). The preview harness and tests have no window and
+lines, and the glow themes' line glow becomes a reduced-resolution `CompositeSprite`
+the compositor stretches. The court's drop shadow is always such a sprite in a
+window, never part of the court image (`courtSprites`). A new appearance in a window
+is prepared before it is shown: its background and paddle sprites are drawn on a
+background queue by pure static builders (`drawBase`, `makePaddleSprite`,
+`makePaddleShadow`) while the current look stays up, and `step` switches once they
+are ready (`prepareAppearance` / `finishPreparation`); keep those builders free of
+view state. The preview harness and tests have no window and
 draw all passes into one context in `draw(_:)`, through the same caches, sprites
 included; `--bench-layers` times the window's split. `RenderCache.swift` holds the offscreen
 bitmap helpers, `ImageSlot` (one cached image per key; `settle` draws directly
