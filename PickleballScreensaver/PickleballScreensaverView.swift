@@ -222,7 +222,9 @@ class PickleballScreensaverView: ScreenSaverView {
     }
     var previewDate: Date? {
         didSet {
-            atmosphereDirty = true
+            // The atmosphere follows the minute, and the harness moves this every frame.
+            func minute(_ date: Date?) -> Int? { date.map { Int(($0.timeIntervalSince1970 / 60).rounded(.down)) } }
+            if minute(oldValue) != minute(previewDate) { atmosphereDirty = true }
             if selectedPreset == .holidayAuto { resolveAppearance() }
             guard (oldValue == nil) != (previewDate == nil) else { return }
             let calendar: Calendar? = previewDate == nil ? nil : Self.previewCalendar
@@ -723,9 +725,12 @@ class PickleballScreensaverView: ScreenSaverView {
     // The preview harness and tests have no window; they draw every pass into
     // one context here, through the same caches.
 
-    /// Milliseconds spent in each pass of the last `draw(_:)`, for the
-    /// benchmark: background, sky, scene and overlays.
-    private(set) var lastPassMs: [Double] = [0, 0, 0, 0]
+    /// Milliseconds spent in each part of the last `draw(_:)` or
+    /// `drawLayerPasses`, for the benchmark: background blit, sky, scene,
+    /// overlay keys (building the overlay images' keys, which the window path
+    /// also does every frame) and overlay blits. In a window the background and
+    /// overlay blits are Core Animation compositing, not drawing.
+    private(set) var lastPassMs: [Double] = [0, 0, 0, 0, 0]
 
     override func draw(_ rect: NSRect) {
         guard !layerMode, let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -746,41 +751,79 @@ class PickleballScreensaverView: ScreenSaverView {
         lap(1)
         drawScenePass(ctx)
         lap(2)
-        for item in overlayItems(scale: scale) {
+        let items = RenderProfiler.measure(.overlayKeys) { overlayItems(scale: scale) }
+        lap(3)
+        for item in items {
             RenderCache.draw(item.image, in: ctx, alpha: item.alpha)
         }
+        lap(4)
+    }
+
+    /// Benchmark only: draws one frame the way the window path does. The sky
+    /// and the scene each go into their own backing store, cleared first as
+    /// Core Animation clears a layer before drawing it, and the sky is skipped
+    /// while its layer would be hidden. The background and overlays are only
+    /// built (their keys checked), because in a window they are composited.
+    func drawLayerPasses(sky: CGContext, scene: CGContext) {
+        guard !layerMode else { return }
+        var mark = DispatchTime.now().uptimeNanoseconds
+        func lap(_ i: Int) {
+            let now = DispatchTime.now().uptimeNanoseconds
+            lastPassMs[i] = Double(now &- mark) / 1_000_000
+            mark = now
+        }
+        func paint(_ ctx: CGContext, _ body: (CGContext) -> Void) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            ctx.clear(bounds)
+            body(ctx)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let scale = RenderCache.deviceScale(of: scene)
+        _ = baseBackground(scale: scale)
+        lap(0)
+        if !skyIsEmpty { paint(sky) { drawSkyPass($0) } }
+        lap(1)
+        paint(scene) { drawScenePass($0) }
+        lap(2)
+        _ = RenderProfiler.measure(.overlayKeys) { overlayItems(scale: scale) }
         lap(3)
+        lap(4)
     }
 
     private func drawScenePass(_ ctx: CGContext) {
         drawCourt(ctx: ctx)
         if let h = appearancePreset.holiday {
             // Bounce decals lie on the floor, under the net and sprites
-            holiday.drawBursts(ctx, holiday: h, theme: theme, project: proj,
-                               pixelsPerFoot: { self.ppf(atWx: $0.x, atWz: $0.z) }, floor: true)
+            RenderProfiler.measure(.bursts) {
+                holiday.drawBursts(ctx, holiday: h, theme: theme, project: proj,
+                                   pixelsPerFoot: { self.ppf(atWx: $0.x, atWz: $0.z) }, floor: true)
+            }
         }
-        drawBallShadow(ctx: ctx)
-        drawTrail(ctx: ctx, behindNet: true)
-        drawContactHalos(ctx: ctx, behindNet: true)
+        RenderProfiler.measure(.ballShadow) { drawBallShadow(ctx: ctx) }
+        RenderProfiler.measure(.trail) { drawTrail(ctx: ctx, behindNet: true) }
+        RenderProfiler.measure(.halos) { drawContactHalos(ctx: ctx, behindNet: true) }
 
         let ball = engine.ball
         var sprites: [(position: Vec3, depth: CGFloat, order: Int, draw: () -> Void)] = [
             (ball, unitProj(ball.x, ball.z, ball.y).depth, -1,
-             { self.drawBall(ctx: ctx) }),
+             { RenderProfiler.measure(.ball) { self.drawBall(ctx: ctx) } }),
         ]
         for p in engine.players {
             let face = Vec3(x: engine.paddleWx(p), y: p.faceY, z: p.z + p.faceDZ)
             sprites.append((face, unitProj(face.x, face.z, face.y).depth, sprites.count,
-                            { self.drawPaddle(ctx: ctx, state: p, wz: p.z, side: p.facing) }))
+                            { RenderProfiler.measure(.paddles) {
+                                self.drawPaddle(ctx: ctx, state: p, wz: p.z, side: p.facing)
+                            } }))
         }
         let byDepth: ((position: Vec3, depth: CGFloat, order: Int, draw: () -> Void),
                       (position: Vec3, depth: CGFloat, order: Int, draw: () -> Void)) -> Bool = {
             $0.depth != $1.depth ? $0.depth > $1.depth : $0.order < $1.order
         }
         for s in sprites.filter({ isBehindNet($0.position) }).sorted(by: byDepth) { s.draw() }
-        drawNet(ctx: ctx)
-        drawTrail(ctx: ctx, behindNet: false)
-        drawContactHalos(ctx: ctx, behindNet: false)
+        RenderProfiler.measure(.net) { drawNet(ctx: ctx) }
+        RenderProfiler.measure(.trail) { drawTrail(ctx: ctx, behindNet: false) }
+        RenderProfiler.measure(.halos) { drawContactHalos(ctx: ctx, behindNet: false) }
         for s in sprites.filter({ !isBehindNet($0.position) }).sorted(by: byDepth) { s.draw() }
     }
 
@@ -1005,12 +1048,14 @@ class PickleballScreensaverView: ScreenSaverView {
     private func drawSkyPass(_ ctx: CGContext) {
         let state = atmosphere ?? currentAtmosphere()
         if drawsHolidaySky, let h = appearancePreset.holiday {
-            holiday.drawSky(ctx, holiday: h, bounds: bounds)
+            RenderProfiler.measure(.holidaySky) { holiday.drawSky(ctx, holiday: h, bounds: bounds) }
         }
         if state.hasCondition {
-            state.drawCondition(in: ctx, rect: bounds, time: reduceMotion ? 0 : atmosphereTime)
+            RenderProfiler.measure(.weather) {
+                state.drawCondition(in: ctx, rect: bounds, time: reduceMotion ? 0 : atmosphereTime)
+            }
         }
-        drawGhosts(ctx: ctx)
+        RenderProfiler.measure(.ghosts) { drawGhosts(ctx: ctx) }
     }
 
     // The atmosphere follows the weather snapshot and the clock, which change
@@ -1164,51 +1209,61 @@ class PickleballScreensaverView: ScreenSaverView {
         let key = courtKey(scale: scale)
         let corners = courtCorners
 
-        if let cached = courtSlot.image(for: key, settle: true, make: {
-            RenderCache.render(region(corners, margin: courtShadowMargin), scale: scale) {
-                self.drawCourtSurface($0, corners: corners, key: key)
+        RenderProfiler.measure(.court) {
+            if let cached = courtSlot.image(for: key, settle: true, make: {
+                RenderCache.render(region(corners, margin: courtShadowMargin), scale: scale) {
+                    self.drawCourtSurface($0, corners: corners, key: key)
+                }
+            }) {
+                RenderCache.draw(cached, in: ctx)
+            } else {
+                drawCourtSurface(ctx, corners: corners, key: key)
             }
-        }) {
-            RenderCache.draw(cached, in: ctx)
-        } else {
-            drawCourtSurface(ctx, corners: corners, key: key)
         }
 
         // Live floor art, clipped to the court like the grain beneath it
-        ctx.saveGState()
-        ctx.addPath(Self.closedPath(corners))
-        ctx.clip()
-        if appearancePreset == .pictureReveal {
-            reveal.draw(ctx, corners: corners, scale: scale)
-        } else if appearancePreset != .inkPaper {
-            art.drawFloor(ctx, preset: appearancePreset, theme: theme, project: proj,
-                          courtCorners: corners)
-            if let h = appearancePreset.holiday, HolidayEffects.courtDecorAnimates(h) {
-                holiday.drawCourtDecor(ctx, holiday: h, project: proj)
+        RenderProfiler.measure(.floorArt) {
+            ctx.saveGState()
+            ctx.addPath(Self.closedPath(corners))
+            ctx.clip()
+            if appearancePreset == .pictureReveal {
+                reveal.draw(ctx, corners: corners, scale: scale)
+            } else if appearancePreset != .inkPaper {
+                art.drawFloor(ctx, preset: appearancePreset, theme: theme, project: proj,
+                              courtCorners: corners)
+                if let h = appearancePreset.holiday, HolidayEffects.courtDecorAnimates(h) {
+                    holiday.drawCourtDecor(ctx, holiday: h, project: proj)
+                }
             }
+            ctx.restoreGState()
         }
-        ctx.restoreGState()
 
-        if let cached = courtLinesSlot.image(for: key, settle: true, make: {
-            RenderCache.render(region(corners, margin: glowBlur * 2.5 + 4), scale: scale) {
-                self.drawCourtLines($0, corners: corners)
+        RenderProfiler.measure(.courtLines) {
+            if let cached = courtLinesSlot.image(for: key, settle: true, make: {
+                RenderCache.render(region(corners, margin: glowBlur * 2.5 + 4), scale: scale) {
+                    self.drawCourtLines($0, corners: corners)
+                }
+            }) {
+                RenderCache.draw(cached, in: ctx)
+            } else {
+                drawCourtLines(ctx, corners: corners)
             }
-        }) {
-            RenderCache.draw(cached, in: ctx)
-        } else {
-            drawCourtLines(ctx, corners: corners)
         }
 
         if appearancePreset == .christmas {
             let kitchenNearZ = Court.kitchenNearZ, kitchenFarZ = Court.kitchenFarZ
             let c = corners
-            holiday.drawCandyCaneLines(ctx, segments: [
+            let segments: [(CGPoint, CGPoint)] = [
                 (c[0], c[1]), (c[1], c[2]), (c[2], c[3]), (c[3], c[0]),
                 (proj(-1, kitchenNearZ, 0), proj(1, kitchenNearZ, 0)),
                 (proj(-1, kitchenFarZ, 0), proj(1, kitchenFarZ, 0)),
                 (proj(0, 0, 0), proj(0, kitchenNearZ, 0)),
                 (proj(0, kitchenFarZ, 0), proj(0, 1, 0)),
-            ], width: 2.5, dash: max(3, bounds.height * 0.009))
+            ]
+            RenderProfiler.measure(.candyCane) {
+                holiday.drawCandyCaneLines(ctx, segments: segments, width: 2.5,
+                                           dash: max(3, bounds.height * 0.009))
+            }
         }
     }
 
@@ -1220,17 +1275,19 @@ class PickleballScreensaverView: ScreenSaverView {
         let shadowAlpha: CGFloat = appearancePreset == .inkPaper ? 0.18
             : appearancePreset == .sunFadedRecLeague ? 0.30 : 0.85
         let quad = Self.closedPath(corners)
-        if let shadow = courtShadowSlot.image(for: key, make: {
-            RenderCache.shadow(of: quad,
-                               offset: CGSize(width: bounds.height * 0.008, height: -bounds.height * 0.022),
-                               blur: bounds.height * 0.05,
-                               color: CGColor(red: 0, green: 0, blue: 0, alpha: shadowAlpha),
-                               scale: max(0.1, key.scale / 4))
-        }) {
-            ctx.saveGState()
-            ctx.interpolationQuality = .medium
-            RenderCache.draw(shadow, in: ctx)
-            ctx.restoreGState()
+        RenderProfiler.measure(.courtShadow) {
+            if let shadow = courtShadowSlot.image(for: key, make: {
+                RenderCache.shadow(of: quad,
+                                   offset: CGSize(width: bounds.height * 0.008, height: -bounds.height * 0.022),
+                                   blur: bounds.height * 0.05,
+                                   color: CGColor(red: 0, green: 0, blue: 0, alpha: shadowAlpha),
+                                   scale: max(0.1, key.scale / 4))
+            }) {
+                ctx.saveGState()
+                ctx.interpolationQuality = .medium
+                RenderCache.draw(shadow, in: ctx)
+                ctx.restoreGState()
+            }
         }
         fillQuad(ctx, corners[0], corners[1], corners[2], corners[3], color: theme.courtSurface)
 
@@ -1330,7 +1387,9 @@ class PickleballScreensaverView: ScreenSaverView {
             drawNetBody(ctx, topPts: topPts, bl: bl, br: br)
         }
         if let h = appearancePreset.holiday {
-            holiday.drawNetDecor(ctx, holiday: h, project: proj, scale: bounds.height)
+            RenderProfiler.measure(.netDecor) {
+                holiday.drawNetDecor(ctx, holiday: h, project: proj, scale: bounds.height)
+            }
         }
 
         // Posts: center + sides
@@ -1703,14 +1762,16 @@ class PickleballScreensaverView: ScreenSaverView {
         // offset in screen space and then posed like the paddle.
         let sprite = paddleSprite(facing: side)
         if sprite != nil, let shadow = paddleShadow(facing: side) {
-            ctx.saveGState()
-            ctx.translateBy(x: pivot.x + 0.05 * hPx, y: pivot.y - 0.06 * hPx)
-            ctx.rotate(by: phi)
-            if flipped { ctx.scaleBy(x: -1, y: 1) }
-            let pad = shadow.pad * hPx
-            ctx.interpolationQuality = .medium
-            ctx.draw(shadow.image, in: spriteRect.insetBy(dx: -pad, dy: -pad))
-            ctx.restoreGState()
+            RenderProfiler.measure(.paddleShadow) {
+                ctx.saveGState()
+                ctx.translateBy(x: pivot.x + 0.05 * hPx, y: pivot.y - 0.06 * hPx)
+                ctx.rotate(by: phi)
+                if flipped { ctx.scaleBy(x: -1, y: 1) }
+                let pad = shadow.pad * hPx
+                ctx.interpolationQuality = .medium
+                ctx.draw(shadow.image, in: spriteRect.insetBy(dx: -pad, dy: -pad))
+                ctx.restoreGState()
+            }
         }
 
         ctx.saveGState()
@@ -1720,8 +1781,10 @@ class PickleballScreensaverView: ScreenSaverView {
             ctx.scaleBy(x: -1, y: 1)
         }
         if let img = sprite {
-            ctx.interpolationQuality = .high
-            ctx.draw(img, in: spriteRect)
+            RenderProfiler.measure(.paddleSprite) {
+                ctx.interpolationQuality = .high
+                ctx.draw(img, in: spriteRect)
+            }
         } else {
             ctx.setShadow(offset: CGSize(width: 0.05 * hPx, height: -0.06 * hPx),
                           blur: 0.10 * hPx,

@@ -36,8 +36,21 @@
 //   --sample-every=N  write every Nth simulation step (default every 2 at 60 fps)
 //   --fps=N        simulation/display cadence (default 60; engine stays at 120 Hz)
 //   --bench        time step() and draw() for every display step (no PNGs written) and
-//                  print mean / p95 / max milliseconds; use --size=3840x2160 for a 4K TV
+//                  print mean / p95 / max milliseconds; use --size=3840x2160 for a 4K TV.
+//                  The first frame builds every cache: it is reported as "cold" and left
+//                  out of the mean, p95 and max. "window" is the CPU a window spends per
+//                  frame (sky + scene + overlay keys); "comp" is the background and
+//                  overlay blits, which a window leaves to Core Animation.
 //   --bench-all    the same for every appearance (Holiday Auto excluded), one row each
+//   --bench-layers draw like the window path: sky and scene each into their own cleared
+//                  bitmap, the sky skipped while its layer would be hidden, nothing composited
+//   --bench-spans  also print the mean milliseconds of each timed region of the frame
+//   --bench-warmup=SECONDS  run the simulation (no drawing) this long before timing,
+//                  e.g. 120 to bench a long Rally Painting game
+//   --ghosts       keep the ambient wallpaper ghosts in a seeded run (random spawns)
+//   --bench-fills  time one full-bitmap translucent fill several ways (color spaces,
+//                  stretched, unscaled, offset and tiled images; RGBA and BGRA bitmaps)
+//                  to show which CoreGraphics paths are fast, then exit
 //   --render-scale=N  bench only: draw into a bitmap N times the view size (0.25–4),
 //                  e.g. 2 for a Retina backing store or 0.5 for a reduced-resolution pass
 import AppKit
@@ -65,6 +78,15 @@ guard seconds.isFinite, seconds > 0, startClock.isFinite, startClock >= 0 else {
 let simOnly = args.contains("--sim-only")
 let benchAll = args.contains("--bench-all")
 let bench = benchAll || args.contains("--bench")
+let benchLayers = args.contains("--bench-layers")
+let benchSpans = args.contains("--bench-spans")
+var benchWarmup: Double = 0
+if let value = flagValue("bench-warmup") {
+    guard let warmup = Double(value), warmup.isFinite, warmup >= 0 else {
+        usageError("--bench-warmup must be a nonnegative number of seconds")
+    }
+    benchWarmup = warmup
+}
 var renderScale: CGFloat = 1
 if let value = flagValue("render-scale") {
     guard let scale = Double(value), scale.isFinite, (0.25...4).contains(scale) else {
@@ -221,6 +243,8 @@ if !seeded && args.contains("--lefty") {
     view.reseed(UInt64.random(in: .min ... .max))
 }
 if seeded { view.ambientEnabled = false }
+// Seeded runs leave the ambient ghosts out; --ghosts keeps them (their spawns are not seeded).
+if args.contains("--ghosts") { view.ambientEnabled = true }
 if seeded && dateBase == nil { dateBase = 1_791_014_400 }
 if args.contains("--widgets") || flagValue("widgets") != nil {
     let name = flagValue("widgets") ?? "Dallas"
@@ -231,17 +255,96 @@ if args.contains("--widgets") || flagValue("widgets") != nil {
     view.setPreviewWidgets(metro: metro, date: start)
 }
 
+// Fill microbenchmark: the same translucent full-bitmap fill through each color
+// path, to see which ones CoreGraphics converts per pixel.
+if args.contains("--bench-fills") {
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let rgba = CGImageAlphaInfo.premultipliedLast.rawValue
+    let bgra = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    func bitmap(_ w: Int, _ h: Int, _ info: UInt32) -> CGContext {
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: space, bitmapInfo: info) else {
+            fatalError("failed to create bitmap context")
+        }
+        return ctx
+    }
+    let rect = CGRect(x: 0, y: 0, width: width, height: height)
+    let generic = CGColor(red: 0.4, green: 1, blue: 0.45, alpha: 0.1)
+    let converted = generic.converted(to: space, intent: .defaultIntent, options: nil) ?? generic
+    let srgb = CGColor(srgbRed: 0.4, green: 1, blue: 0.45, alpha: 0.1)
+    let opaque = CGColor(srgbRed: 0.4, green: 1, blue: 0.45, alpha: 1)
+    // Translucent images in each byte order: 1x1 (stretched), full size, and a
+    // 256-pixel-wide tile.
+    func image(_ w: Int, _ h: Int, _ info: UInt32) -> CGImage {
+        let ctx = bitmap(w, h, info)
+        ctx.setFillColor(srgb)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage()!
+    }
+    func time(_ label: String, _ body: () -> Void) -> String {
+        body()   // warm up
+        let runs = 10
+        let start = DispatchTime.now().uptimeNanoseconds
+        for _ in 0..<runs { body() }
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000 / Double(runs)
+        return "\(label) \(String(format: "%.2f", ms))"
+    }
+    for (name, info) in [("rgba", rgba), ("bgra", bgra)] {
+        let ctx = bitmap(width, height, info)
+        let pixel = image(1, 1, info), full = image(width, height, info), tile = image(256, height, info)
+        func drawImage(_ img: CGImage, in r: CGRect, alpha: CGFloat = 1,
+                       quality: CGInterpolationQuality = .default) {
+            ctx.saveGState()
+            ctx.interpolationQuality = quality
+            ctx.setAlpha(alpha)
+            ctx.draw(img, in: r)
+            ctx.restoreGState()
+        }
+        let results = [
+            time("generic-cgcolor") { ctx.setFillColor(generic); ctx.fill(rect) },
+            time("setFillColor-rgb") { ctx.setFillColor(red: 0.4, green: 1, blue: 0.45, alpha: 0.1); ctx.fill(rect) },
+            time("converted-srgb") { ctx.setFillColor(converted); ctx.fill(rect) },
+            time("srgb-cgcolor") { ctx.setFillColor(srgb); ctx.fill(rect) },
+            time("opaque-srgb") { ctx.setFillColor(opaque); ctx.fill(rect) },
+            time("stretched-image") { drawImage(pixel, in: rect) },
+            time("stretched-image-none") { drawImage(pixel, in: rect, quality: .none) },
+            time("unscaled-image") { drawImage(full, in: rect) },
+            time("unscaled-image-alpha") { drawImage(full, in: rect, alpha: 0.5) },
+            time("unscaled-image-halfpx") { drawImage(full, in: rect.offsetBy(dx: 0.5, dy: 0.5)) },
+            time("unscaled-image-halfpx-none") {
+                drawImage(full, in: rect.offsetBy(dx: 0.5, dy: 0.5), quality: .none)
+            },
+            time("tiled-256") {
+                var x = 0
+                while x < width {
+                    drawImage(tile, in: CGRect(x: x, y: 0, width: 256, height: height))
+                    x += 256
+                }
+            },
+        ]
+        print("fills \(width)x\(height) \(name) ms: " + results.joined(separator: ", "))
+    }
+    exit(0)
+}
+
 // Benchmark: time the simulation step and the full-frame draw separately.
-// The bitmap is reused so allocation doesn't count against the draw.
+// The bitmaps are reused so allocation doesn't count against the draw.
 if bench {
+    guard frames > 1 else { usageError("--bench needs at least two display steps") }
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
     let pxW = Int((CGFloat(width) * renderScale).rounded()), pxH = Int((CGFloat(height) * renderScale).rounded())
-    guard let ctx = CGContext(data: nil, width: pxW, height: pxH, bitsPerComponent: 8,
-                              bytesPerRow: 0, space: space,
-                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-        fatalError("failed to create bitmap context")
+    func bitmap() -> CGContext {
+        guard let ctx = CGContext(data: nil, width: pxW, height: pxH, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            fatalError("failed to create bitmap context")
+        }
+        ctx.scaleBy(x: renderScale, y: renderScale)
+        return ctx
     }
-    ctx.scaleBy(x: renderScale, y: renderScale)
+    let ctx = bitmap()
+    // The window path's sky and scene layers: separate transparent backing stores.
+    let layerContexts: (sky: CGContext, scene: CGContext)? = benchLayers ? (bitmap(), bitmap()) : nil
     func ms(_ ns: UInt64) -> Double { Double(ns) / 1_000_000 }
     func stats(_ values: [Double]) -> (mean: Double, p95: Double, max: Double) {
         let sorted = values.sorted()
@@ -250,11 +353,27 @@ if bench {
     }
     let presets: [AppearancePreset?] = benchAll
         ? AppearancePreset.allCases.filter { $0 != .holidayAuto } : [nil]
-    print("bench \(width)x\(height) @\(renderScale)x (\(pxW)x\(pxH) px), \(frames) frames from clock \(startClock)")
+    let warmupSteps = Int((benchWarmup * Double(fps)).rounded())
+    let warmupNote = benchWarmup > 0 ? " after \(benchWarmup) s of play" : ""
+    let modeNote = benchLayers ? ", layer passes" : ", one context"
+    print("bench \(width)x\(height) @\(renderScale)x (\(pxW)x\(pxH) px), \(frames - 1) frames from clock \(startClock + benchWarmup)\(warmupNote)\(modeNote)")
     func pad(_ text: String, _ n: Int) -> String {
         text.count >= n ? text : text + String(repeating: " ", count: n - text.count)
     }
-    print(pad("appearance", 22) + "   draw ms       p95       max   step ms     fps |   base    sky  scene  overlay")
+    let header = "   draw ms       p95       max    cold   step ms     fps |  window   comp |   base    sky  scene   keys  overlay"
+    print(pad("appearance", 22) + header)
+    RenderProfiler.enabled = benchSpans
+    // A --force-lob bench warms up until a lob is struck, so timing starts with
+    // the lob zoom, and reports how many lobs fell in the timed frames.
+    let countLobs = args.contains("--force-lob")
+    let priorSink = view.simStats
+    var lobs = 0
+    if countLobs {
+        view.simStats = { line in
+            priorSink?(line)
+            if line.hasPrefix("shot ") && line.contains(" type=lob ") { lobs += 1 }
+        }
+    }
     for preset in presets {
         if let preset {
             view.applyAppearance(preset)
@@ -263,29 +382,70 @@ if bench {
             view.resetCamera()
         }
         var clock = startClock
-        var drawTimes: [Double] = [], stepTimes: [Double] = []
-        drawTimes.reserveCapacity(frames); stepTimes.reserveCapacity(frames)
-        var passTotals = [Double](repeating: 0, count: 4)
-        for _ in 0..<frames {
+        func warmStep() {
             clock += 1.0 / Double(fps)
             if let dateBase { view.previewDate = Date(timeIntervalSince1970: dateBase + clock) }
+            view.step(now: clock, dt: 1 / CGFloat(fps))
+        }
+        for _ in 0..<warmupSteps { warmStep() }
+        lobs = 0
+        var lobWait = 0
+        while countLobs && lobs == 0 && lobWait < 120 * fps {
+            warmStep()
+            lobWait += 1
+        }
+        let lobNote = countLobs
+            ? (lobs > 0 ? "timing began at a lob, \(String(format: "%.1f", Double(lobWait) / Double(fps))) s after the warm-up"
+                        : "no lob within 120 s of the warm-up")
+            : ""
+        lobs = 0
+        var drawTimes: [Double] = [], stepTimes: [Double] = []
+        drawTimes.reserveCapacity(frames); stepTimes.reserveCapacity(frames)
+        var passTotals = [Double](repeating: 0, count: 5)
+        for frame in 0..<frames {
+            clock += 1.0 / Double(fps)
+            if let dateBase { view.previewDate = Date(timeIntervalSince1970: dateBase + clock) }
+            // The first frame builds the caches; time it, but keep it out of the
+            // steady-state figures and spans.
+            if frame == 1 { RenderProfiler.reset() }
             let t0 = DispatchTime.now().uptimeNanoseconds
             view.step(now: clock, dt: 1 / CGFloat(fps))
             let t1 = DispatchTime.now().uptimeNanoseconds
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-            view.draw(view.bounds)
-            NSGraphicsContext.current = nil
+            if let layerContexts {
+                view.drawLayerPasses(sky: layerContexts.sky, scene: layerContexts.scene)
+            } else {
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+                view.draw(view.bounds)
+                NSGraphicsContext.current = nil
+            }
             let t2 = DispatchTime.now().uptimeNanoseconds
             stepTimes.append(ms(t1 - t0)); drawTimes.append(ms(t2 - t1))
-            for (i, v) in view.lastPassMs.enumerated() { passTotals[i] += v }
+            if frame > 0 {
+                for (i, v) in view.lastPassMs.enumerated() { passTotals[i] += v }
+            }
         }
-        let d = stats(drawTimes), st = stats(stepTimes)
+        let steady = Double(frames - 1)
+        let d = stats(Array(drawTimes.dropFirst())), st = stats(Array(stepTimes.dropFirst()))
         let name = (preset ?? view.appearancePreset).rawValue
-        let passes = passTotals.map { $0 / Double(frames) }
-        print(pad(name, 22) + String(format: " %9.2f %9.2f %9.2f %9.3f %7.0f | %6.2f %6.2f %6.2f %8.2f",
-                                     d.mean, d.p95, d.max, st.mean, 1000 / max(0.001, d.mean + st.mean),
-                                     passes[0], passes[1], passes[2], passes[3]))
+        let p: [Double] = passTotals.map { $0 / steady }
+        let fpsEstimate: Double = 1000 / max(0.001, d.mean + st.mean)
+        let windowMs: Double = p[1] + p[2] + p[3]
+        let compositeMs: Double = p[0] + p[4]
+        let row = String(format: " %9.2f %9.2f %9.2f %7.0f %9.3f %7.0f | %7.2f %6.2f | %6.2f %6.2f %6.2f %6.2f %8.2f",
+                         d.mean, d.p95, d.max, drawTimes[0], st.mean, fpsEstimate,
+                         windowMs, compositeMs, p[0], p[1], p[2], p[3], p[4])
+        print(pad(name, 22) + row)
+        if countLobs { print("    lobs: \(lobs) in the timed frames; \(lobNote)") }
+        if benchSpans {
+            let spans = RenderSpan.allCases
+                .map { (label: $0.label, value: ms(RenderProfiler.totalNs[$0.rawValue]) / steady) }
+                .filter { $0.value >= 0.005 }
+                .sorted { $0.value > $1.value }
+                .map { "\($0.label) \(String(format: "%.2f", $0.value))" }
+            print("    spans: " + (spans.isEmpty ? "none" : spans.joined(separator: ", ")))
+        }
     }
+    view.simStats = priorSink
     exit(0)
 }
 

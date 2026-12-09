@@ -216,3 +216,61 @@ extension CALayer {
                    "contentsScale": NSNull(), "sublayers": NSNull()]
     }
 }
+
+// MARK: - Profiling
+
+/// Regions of the frame the benchmark can time on their own. Spans may nest
+/// (the holiday sky contains its fog and moon; the court contains its shadow
+/// when it is drawn directly; paddles contain their shadow and sprite draws),
+/// so they don't add up to the pass totals.
+enum RenderSpan: Int, CaseIterable {
+    case holidaySky, holidayFog, holidayMoon, weather, ghosts
+    case court, courtShadow, floorArt, courtLines, candyCane
+    case bursts, ballShadow, trail, halos, paddles, paddleShadow, paddleSprite, ball, net, netDecor
+    case overlayKeys
+
+    var label: String {
+        switch self {
+        case .holidaySky: return "holiday-sky"
+        case .holidayFog: return "fog"
+        case .holidayMoon: return "moon"
+        case .weather: return "weather"
+        case .ghosts: return "ghosts"
+        case .court: return "court"
+        case .courtShadow: return "court-shadow"
+        case .floorArt: return "floor-art"
+        case .courtLines: return "lines"
+        case .candyCane: return "candy-cane"
+        case .bursts: return "bursts"
+        case .ballShadow: return "ball-shadow"
+        case .trail: return "trail"
+        case .halos: return "halos"
+        case .paddles: return "paddles"
+        case .paddleShadow: return "paddle-shadow"
+        case .paddleSprite: return "paddle-sprite"
+        case .ball: return "ball"
+        case .net: return "net"
+        case .netDecor: return "net-decor"
+        case .overlayKeys: return "overlay-keys"
+        }
+    }
+}
+
+/// Accumulates the time spent in each `RenderSpan`. Off unless the benchmark
+/// turns it on; disabled, a span costs one branch.
+enum RenderProfiler {
+    static var enabled = false
+    private(set) static var totalNs = [UInt64](repeating: 0, count: RenderSpan.allCases.count)
+
+    @inline(__always)
+    static func measure<T>(_ span: RenderSpan, _ body: () throws -> T) rethrows -> T {
+        guard enabled else { return try body() }
+        let start = DispatchTime.now().uptimeNanoseconds
+        defer { totalNs[span.rawValue] &+= DispatchTime.now().uptimeNanoseconds &- start }
+        return try body()
+    }
+
+    static func reset() {
+        for i in totalNs.indices { totalNs[i] = 0 }
+    }
+}

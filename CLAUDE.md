@@ -57,7 +57,9 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
 - `--picture=PATH` — image hidden under the Picture Reveal court (default: bundled
   `background.png`; previews never download photos)
 - `--force-drop` / `--force-drive` — every third shot is a drop / drive
-- `--force-speedup` / `--force-lob` / `--lefty` — force those behaviors
+- `--force-speedup` / `--force-lob` / `--lefty` — force those behaviors (a `--force-lob`
+  bench warms up to the next lob, so timing starts with its zoom, and prints how many
+  lobs fell in each timed run)
 - `--no-runaround` — time-rich backhands are never run around for a forehand
 - `--clean` — rallies end on winners only (no scripted errors)
 - `--size=WxH` — override the 1280x720 render size
@@ -69,8 +71,20 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
 - `--bench` / `--bench-all` — time `step()` and `draw()` per display step (no PNGs) and
   print mean / p95 / max ms, for one appearance or every appearance. Use
   `--size=3840x2160` for a 4K TV and build with `-O -whole-module-optimization` as
-  `make` does; CI prints this table (informational) on every PR.
+  `make` does; CI prints these tables (informational) on every PR. The first frame
+  builds every cache, so it is printed as `cold` and left out of mean / p95 / max.
+  `window` is the CPU a window spends per frame (sky + scene + overlay keys); `comp`
+  is the background and overlay blits, which a window leaves to Core Animation.
+- `--bench-layers` — draw the way the window path does: sky and scene into their own
+  cleared bitmaps (the sky skipped while its layer would be hidden), nothing composited
+- `--bench-spans` — also print the mean ms of each `RenderSpan` (fog, moon, court,
+  lines, paddles, net decor, …); spans nest, so they don't sum to the passes. Wrap new
+  per-frame drawing in `RenderProfiler.measure(_:)` so it shows up here.
+- `--bench-warmup=SECONDS` — simulate (no drawing) before timing, e.g. 120 for a long
+  Rally Painting game; `--ghosts` keeps the ambient ghosts in a seeded run
 - `--render-scale=N` — bench only: draw into a bitmap N× the view size (0.25–4)
+- `--bench-fills` — time one full-screen translucent fill and image blit several ways
+  (color spaces; stretched, unscaled, half-pixel and tiled images; RGBA and BGRA bitmaps)
 
 Seeded previews disable ambient ghosts and use a fixed date, UTC time zone,
 Gregorian calendar, and `en_US_POSIX` locale for the clock and daily drill,
@@ -78,6 +92,13 @@ making repeated screenshots reproducible across locale settings. Frame selection
 is checked against the actual integer display-step count, including fractional
 durations. Simulation tunables
 are forwarded from the view to `RallyEngine`.
+
+`scripts/preview/appearance-frames.sh <pbpreview> <outDir>` renders one gallery-matched
+1920x1080 PNG per appearance with a prebuilt harness (run it from that build's checkout),
+and `scripts/preview/imagediff.swift` compares two such directories (changed-pixel share,
+max and mean channel delta). On pull requests CI renders both the base branch and the
+head, prints the diff and uploads the frames as the `appearance-frames` artifact, so a
+rendering change can be checked for unintended visual differences.
 
 `scripts/preview/theme-shots.sh` regenerates the download page's eleven fixed appearance-gallery
 screenshots. All but Rally Painting use the same seed and frame; Rally Painting
