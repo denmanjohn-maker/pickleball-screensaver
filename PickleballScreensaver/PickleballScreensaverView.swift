@@ -1436,6 +1436,20 @@ class PickleballScreensaverView: ScreenSaverView {
 
     // MARK: - Ball (yellow holed pickleball)
 
+    /// The ball's on-screen direction of travel, for the holiday arrow and
+    /// rocket. The newest trail point is the ball itself, so look a few points
+    /// back; a ball barely moving on screen keeps the last heading.
+    private var lastBallHeading: CGFloat = 0
+
+    private func ballHeading(to p: CGPoint) -> CGFloat {
+        let trail = engine.trailPoints
+        guard trail.count >= 2 else { return lastBallHeading }
+        let back = proj(trail[max(0, trail.count - 4)])
+        let dx = p.x - back.x, dy = p.y - back.y
+        if hypot(dx, dy) > 0.5 { lastBallHeading = atan2(dy, dx) }
+        return lastBallHeading
+    }
+
     private func drawBall(ctx: CGContext) {
         let ball = engine.ball
         let p = proj(ball)
@@ -1443,7 +1457,8 @@ class PickleballScreensaverView: ScreenSaverView {
         let r: CGFloat = max(minBallPx, ballRFt * s)
         let rim: CGFloat = max(0.6, r * 0.09)
         if let h = appearancePreset.holiday {
-            holiday.drawBall(ctx, holiday: h, theme: theme, center: p, radius: r, spin: engine.ballSpin)
+            holiday.drawBall(ctx, holiday: h, theme: theme, center: p, radius: r, spin: engine.ballSpin,
+                             heading: ballHeading(to: p))
             return
         }
 
@@ -1535,8 +1550,15 @@ class PickleballScreensaverView: ScreenSaverView {
     private func paddleSprite(facing: CGFloat) -> CGImage? {
         guard let base = Self.paddleImage else { return nil }
         let key = facing > 0 ? 0 : 1
-        let tint = theme.teamColor(facing: facing).withAlphaComponent(0.65)
         if let cached = tintedPaddleCache[key] { return cached }
+        // Holidays swap the head for a costume; the cache is cleared whenever
+        // the appearance changes.
+        if let h = appearancePreset.holiday,
+           let costume = HolidayCostumes.paddleSprite(holiday: h, base: base, team: theme.teamColor(facing: facing)) {
+            tintedPaddleCache[key] = costume
+            return costume
+        }
+        let tint = theme.teamColor(facing: facing).withAlphaComponent(0.65)
         guard let bctx = CGContext(data: nil, width: base.width, height: base.height,
                                    bitsPerComponent: 8, bytesPerRow: 0,
                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -2283,12 +2305,13 @@ class PickleballScreensaverView: ScreenSaverView {
         let scoreAttrs = textAttrs(size, .semibold, alpha: 0.90, monoDigits: true)
 
         let score = NSMutableAttributedString()
-        score.append(teamLabel("TEAM A  ", size, theme.teamA))
+        let names = appearancePreset.holiday?.teamNames ?? (a: "TEAM A", b: "TEAM B")
+        score.append(teamLabel("\(names.a)  ", size, theme.teamA))
         // Love Match calls a zero what tennis does
         let call: (Int) -> String = { self.appearancePreset == .valentines && $0 == 0 ? "LOVE" : "\($0)" }
         score.append(NSAttributedString(string: "\(call(engine.nearScore))  –  \(call(engine.farScore))",
                                         attributes: scoreAttrs))
-        score.append(teamLabel("  TEAM B", size, theme.teamB))
+        score.append(teamLabel("  \(names.b)", size, theme.teamB))
         let sz = score.size()
         let x0 = sceneRect.midX - sz.width / 2
 
