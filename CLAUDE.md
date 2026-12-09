@@ -146,7 +146,13 @@ pins full resolution or shows a frame-time readout. The court surface, court
 lines and net are cached by the projection key; the court's drop shadow, the
 paddles' shadows, the Halloween moon and Christmas bulb halos are pre-blurred
 sprites instead of live `setShadow` blurs. Keep new per-frame work out of
-`setShadow`/transparency layers, and add static content to a cache slot. The view
+`setShadow`/transparency layers, and add static content to a cache slot. A
+per-frame image draw is cheap only unscaled, on whole device pixels and at alpha 1
+(CoreGraphics' copy path, ~0.5 ms per megapixel at 4K): a global alpha, a sub-pixel
+offset or a stretch makes it slower than a translucent fill (~2.5 ms/Mpx; see
+`--bench-fills`). So the Halloween fog is a full-width image moved by whole pixels,
+the Christmas bulb halos are pre-rendered at 16 opacities, and the static weather
+tints (fog haze, storm dimming) are part of the cached background. The view
 renders a perspective-projected pickleball court with animated paddles, a
 scoreboard, and a left-rail widget stack. The clock and TEAM A/B labels use Monoton, the
 download page's brand face: `BrandFont.swift` registers the bundled
@@ -168,7 +174,11 @@ court-space brushstrokes. The view adapts the engine's ordered `frameEvents`
 once after each step; drawing never advances artwork or gameplay. Living Court
 uses exact live bounce/contact positions. Rally Painting retains strokes across
 rallies, dissolves a finished game over two seconds, and caps history at 96
-strokes of 128 points. Projection-keyed path caches follow resize and rotation.
+strokes of 128 points. Finished strokes are kept in one court-sized bitmap
+(`PaintBake`), added to as strokes finish and rebuilt on a background queue when
+older strokes start to dissolve (in line in previews, so frames repeat); the stroke
+being painted and dissolving ones draw live, and a whole game's dissolve fades the
+bitmap. Projection-keyed path caches follow resize and rotation.
 `ArtTextures.swift` supplies deterministic paper grain, court-space watercolor
 washes/fibers, and the ink trail. Its noise is independent of simulation
 randomness. `PictureReveal.swift` owns Picture Reveal: a court-space gray mask

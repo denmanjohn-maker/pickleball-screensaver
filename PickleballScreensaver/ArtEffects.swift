@@ -51,7 +51,17 @@ final class ArtEffects {
     private var painting = false
     private var sampleClock: CGFloat = 0
     private var projectionKey: [CGPoint] = []
+    private var projectionChangedLast = false
     private var brushCache: [Int: (ribbon: CGPath, spine: CGPath)] = [:]
+
+    // Rally Painting's finished strokes live in one bitmap the size of the
+    // court: refilling up to 96 translucent ribbons every frame cost ~17 ms at
+    // 4K late in a game. New strokes are added to it as they finish; when old
+    // strokes start to dissolve it is rebuilt, off the render thread unless
+    // `bakesInBackground` is off (previews, for repeatable frames).
+    static var bakesInBackground = true
+    private var bake: PaintBake?
+    private var bakeJob: PaintBakeJob?
 
     func reset() {
         ripples.removeAll()
@@ -63,7 +73,10 @@ final class ArtEffects {
         painting = false
         sampleClock = 0
         projectionKey.removeAll()
+        projectionChangedLast = false
         brushCache.removeAll()
+        bake = nil
+        bakeJob = nil
     }
 
     func update(preset: AppearancePreset, frame: ArtFrame, dt: CGFloat) {
@@ -112,8 +125,10 @@ final class ArtEffects {
             }
             if !frame.live { painting = false; sampleClock = 0 }
         }
-        let liveIDs = Set(strokes.map(\.id))
-        brushCache = brushCache.filter { liveIDs.contains($0.key) }
+        if brushCache.count > strokes.count {
+            let liveIDs = Set(strokes.map(\.id))
+            brushCache = brushCache.filter { liveIDs.contains($0.key) }
+        }
     }
 
     private func startStroke(_ position: Vec3, facing: CGFloat) {
@@ -176,23 +191,112 @@ final class ArtEffects {
                 }
             }
         } else if preset == .rallyPainting {
-            if projectionKey != courtCorners {
-                projectionKey = courtCorners
-                brushCache.removeAll(keepingCapacity: true)
-            }
-            for stroke in strokes where stroke.samples.count > 1 {
-                let paths = brushCache[stroke.id] ?? brushPaths(stroke, project: project)
-                brushCache[stroke.id] = paths
-                let color = theme.teamColor(facing: stroke.facing)
-                ctx.setFillColor(color.withAlphaComponent(0.28 * stroke.opacity).cgColor)
-                ctx.addPath(paths.ribbon)
-                ctx.fillPath()
-                ctx.setStrokeColor(color.withAlphaComponent(0.18 * stroke.opacity).cgColor)
-                ctx.setLineWidth(0.7)
-                ctx.addPath(paths.spine)
-                ctx.strokePath()
+            drawPainting(ctx, theme: theme, project: project, courtCorners: courtCorners)
+        }
+    }
+
+    private func paths(_ stroke: PaintStroke, project: (Vec3) -> CGPoint) -> (ribbon: CGPath, spine: CGPath) {
+        if let cached = brushCache[stroke.id] { return cached }
+        let made = brushPaths(stroke, project: project)
+        brushCache[stroke.id] = made
+        return made
+    }
+
+    private func drawPainting(_ ctx: CGContext, theme: Theme, project: (Vec3) -> CGPoint,
+                              courtCorners: [CGPoint]) {
+        let changed = projectionKey != courtCorners
+        // While the camera spins or zooms the projection changes every frame:
+        // draw every stroke directly, as a bitmap would be redrawn each frame.
+        let churning = changed && projectionChangedLast
+        projectionChangedLast = changed
+        if changed {
+            projectionKey = courtCorners
+            brushCache.removeAll(keepingCapacity: true)
+        }
+        let team = (near: theme.teamColor(facing: 1), far: theme.teamColor(facing: -1))
+        func color(_ stroke: PaintStroke) -> NSColor { stroke.facing > 0 ? team.near : team.far }
+        func drawLive(_ stroke: PaintStroke) {
+            guard stroke.samples.count > 1 else { return }
+            PaintBake.Brush(paths: paths(stroke, project: project), color: color(stroke),
+                            opacity: stroke.opacity).paint(ctx)
+        }
+        if churning {
+            bake = nil
+            bakeJob = nil
+            strokes.forEach(drawLive)
+            return
+        }
+
+        let scale = RenderCache.deviceScale(of: ctx)
+        let key = PaintBake.Key(corners: courtCorners, scale: scale,
+                                near: team.near.cgColor, far: team.far.cgColor)
+        let activeID = painting ? strokes.last?.id : nil
+        let settled = strokes.filter { $0.fadeRemaining == nil && $0.id != activeID && $0.samples.count > 1 }
+        let settledIDs = settled.map(\.id)
+        func job(_ ids: [Int]) -> PaintBake.Job {
+            let chosen = settled.filter { ids.contains($0.id) }
+            return PaintBake.Job(key: key, clip: ctx.boundingBoxOfClipPath, corners: courtCorners,
+                                 ids: chosen.map(\.id), strokes: chosen.map {
+                                     PaintBake.Brush(paths: paths($0, project: project), color: color($0), opacity: 1)
+                                 })
+        }
+
+        // A finished background rebuild for this projection replaces the bake.
+        if let finished = bakeJob?.take() {
+            bakeJob = nil
+            if let finished, finished.key == key { bake = finished }
+        }
+        if bake?.key != key {
+            bake = settled.isEmpty ? nil : PaintBake.make(job(settledIDs))
+            bakeJob = nil
+        }
+
+        // Which strokes the bake draws, and at what opacity.
+        var covered = Set<Int>()
+        var bakeAlpha: CGFloat = 1
+        if var current = bake {
+            let byID = Dictionary(uniqueKeysWithValues: strokes.map { ($0.id, $0) })
+            let baked = current.ids.compactMap { byID[$0] }
+            if baked.isEmpty {
+                bake = nil
+            } else if baked.count == current.ids.count, let fade = baked[0].fadeRemaining,
+                      baked.allSatisfy({ $0.fadeRemaining == fade }) {
+                // Everything in it is dissolving together (a game ended): fade
+                // the bitmap as one, and draw the new game's strokes live.
+                covered = current.idSet
+                bakeAlpha = baked[0].opacity
+            } else if settledIDs.starts(with: current.ids) {
+                if settledIDs.count > current.ids.count {
+                    current.append(job(Array(settledIDs[current.ids.count...])))
+                    bake = current
+                }
+                covered = current.idSet
+            } else if Self.bakesInBackground {
+                // Older strokes began to dissolve: rebuild without them off the
+                // render thread. Until it lands the bitmap still shows them.
+                if bakeJob?.ids != settledIDs {
+                    let work = PaintBakeJob(job(settledIDs))
+                    bakeJob = work
+                    work.start()
+                }
+                covered = current.idSet
+            } else {
+                bake = PaintBake.make(job(settledIDs))
+                covered = bake?.idSet ?? []
             }
         }
+
+        // Strokes older than the bake draw under it, newer ones over it.
+        let firstBaked = bake?.ids.first ?? Int.max
+        for stroke in strokes where stroke.id < firstBaked && !covered.contains(stroke.id) { drawLive(stroke) }
+        if let bake, bakeAlpha > 0 {
+            ctx.saveGState()
+            ctx.resetClip()   // the bitmap is already clipped to the court
+            ctx.setAlpha(bakeAlpha)
+            ctx.draw(bake.image, in: bake.rect)
+            ctx.restoreGState()
+        }
+        for stroke in strokes where stroke.id >= firstBaked && !covered.contains(stroke.id) { drawLive(stroke) }
     }
 
     func drawHalos(_ ctx: CGContext, theme: Theme, behindNet: Bool,
@@ -233,5 +337,122 @@ final class ArtEffects {
         for p in right.reversed() { ribbon.addLine(to: p) }
         ribbon.closeSubpath()
         return (ribbon, spine)
+    }
+}
+
+/// Rally Painting's settled strokes, drawn once into a court-sized bitmap.
+struct PaintBake {
+    struct Key: Equatable {
+        let corners: [CGPoint]
+        let scale: CGFloat
+        let near: CGColor
+        let far: CGColor
+    }
+
+    /// One stroke's paths and colors, resolved on the render thread.
+    struct Brush {
+        let ribbon: CGPath, spine: CGPath
+        let fill: CGColor, line: CGColor
+
+        init(paths: (ribbon: CGPath, spine: CGPath), color: NSColor, opacity: CGFloat) {
+            ribbon = paths.ribbon
+            spine = paths.spine
+            fill = color.withAlphaComponent(0.28 * opacity).cgColor
+            line = color.withAlphaComponent(0.18 * opacity).cgColor
+        }
+
+        func paint(_ ctx: CGContext) {
+            ctx.setFillColor(fill)
+            ctx.addPath(ribbon)
+            ctx.fillPath()
+            ctx.setStrokeColor(line)
+            ctx.setLineWidth(0.7)
+            ctx.addPath(spine)
+            ctx.strokePath()
+        }
+    }
+
+    /// What a bake draws: strokes in order.
+    struct Job {
+        let key: Key
+        let clip: CGRect
+        let corners: [CGPoint]
+        let ids: [Int]
+        let strokes: [Brush]
+    }
+
+    let key: Key
+    let rect: CGRect
+    private let ctx: CGContext
+    private(set) var image: CGImage
+    private(set) var ids: [Int]
+    private(set) var idSet: Set<Int>
+
+    /// Draws `job` into a new bitmap covering the court. Safe off the main
+    /// thread: it reads only immutable paths and colors.
+    static func make(_ job: Job) -> PaintBake? {
+        let rect = job.clip.integral
+        let scale = job.key.scale
+        let w = Int(ceil(rect.width * scale)), h = Int(ceil(rect.height * scale))
+        guard w > 0, h > 0, w <= 16_384, h <= 16_384,
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: RenderCache.sRGB,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        let court = CGMutablePath()
+        court.addLines(between: job.corners)
+        court.closeSubpath()
+        ctx.addPath(court)
+        ctx.clip()
+        ctx.setLineCap(.round)
+        for brush in job.strokes { brush.paint(ctx) }
+        guard let image = ctx.makeImage() else { return nil }
+        return PaintBake(key: job.key, rect: rect, ctx: ctx, image: image, ids: job.ids, idSet: Set(job.ids))
+    }
+
+    /// Adds newly finished strokes on top.
+    mutating func append(_ job: Job) {
+        for brush in job.strokes { brush.paint(ctx) }
+        if let made = ctx.makeImage() { image = made }
+        ids += job.ids
+        idSet.formUnion(job.ids)
+    }
+}
+
+/// A bake rebuilt on a background queue; the render thread polls `take()`.
+final class PaintBakeJob {
+    private static let queue = DispatchQueue(label: "com.pickleball.screensaver.paint-bake",
+                                             qos: .userInitiated)
+    let ids: [Int]
+    private let job: PaintBake.Job
+    private let lock = NSLock()
+    private var result: PaintBake?
+    private var done = false
+
+    init(_ job: PaintBake.Job) {
+        self.job = job
+        ids = job.ids
+    }
+
+    func start() {
+        PaintBakeJob.queue.async { [self] in
+            let made = PaintBake.make(job)
+            lock.lock()
+            result = made
+            done = true
+            lock.unlock()
+        }
+    }
+
+    /// Once finished: the bake, or nil if its bitmap couldn't be made.
+    /// Nil (not finished) while it is still drawing.
+    func take() -> PaintBake?? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard done else { return .none }
+        done = false
+        return .some(result)
     }
 }

@@ -78,6 +78,9 @@ guard seconds.isFinite, seconds > 0, startClock.isFinite, startClock >= 0 else {
 let simOnly = args.contains("--sim-only")
 let benchAll = args.contains("--bench-all")
 let bench = benchAll || args.contains("--bench")
+// Frames written to disk must repeat exactly, so Rally Painting rebuilds its
+// stroke bitmap in line; a bench times the render thread as the saver runs it.
+ArtEffects.bakesInBackground = bench
 let benchLayers = args.contains("--bench-layers")
 let benchSpans = args.contains("--bench-spans")
 var benchWarmup: Double = 0

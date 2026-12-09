@@ -27,13 +27,17 @@ enum RenderCache {
 
     /// Draws `body` into a transparent bitmap covering `rect` (view points) at
     /// `scale` pixels per point. The closure draws in view coordinates, and an
-    /// AppKit graphics context is current so text and symbols draw too.
-    static func render(_ rect: CGRect, scale: CGFloat, _ body: (CGContext) -> Void) -> CachedImage? {
+    /// AppKit graphics context is current so text and symbols draw too. An
+    /// `opaque` image has no alpha channel, for content that covers every pixel:
+    /// drawing it, or compositing it as a layer's contents, needs no blending.
+    static func render(_ rect: CGRect, scale: CGFloat, opaque: Bool = false,
+                       _ body: (CGContext) -> Void) -> CachedImage? {
         let r = rect.integral
         let w = Int(ceil(r.width * scale)), h = Int(ceil(r.height * scale))
+        let alpha: CGImageAlphaInfo = opaque ? .noneSkipLast : .premultipliedLast
         guard w > 0, h > 0, w <= 16_384, h <= 16_384,
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                                  space: sRGB, bitmapInfo: alpha.rawValue)
         else { return nil }
         ctx.scaleBy(x: scale, y: scale)
         ctx.translateBy(x: -r.minX, y: -r.minY)
@@ -91,6 +95,9 @@ final class ImageSlot<Key: Equatable> {
     private var cached: CachedImage?
     private var lastRequested: Key?
     private var lastRequestChanged = false
+    /// True while the last request returned nil because its key keeps
+    /// changing (`settle`): the caller is drawing directly, frame by frame.
+    private(set) var bypassed = false
 
     /// The image for `key`, drawn by `make` when the key changed. With
     /// `settle`, a key that changed on this request and the one before returns
@@ -104,8 +111,15 @@ final class ImageSlot<Key: Equatable> {
             lastRequested = key
             lastRequestChanged = changed
         }
-        if let cached, self.key == key { return cached }
-        if settle && changed && lastRequestChanged { return nil }
+        if let cached, self.key == key {
+            bypassed = false
+            return cached
+        }
+        if settle && changed && lastRequestChanged {
+            bypassed = true
+            return nil
+        }
+        bypassed = false
         cached = make()
         self.key = key
         return cached
@@ -116,6 +130,7 @@ final class ImageSlot<Key: Equatable> {
         cached = nil
         lastRequested = nil
         lastRequestChanged = false
+        bypassed = false
     }
 }
 
