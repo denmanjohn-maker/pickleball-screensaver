@@ -27,7 +27,10 @@ enum RenderCache {
 
     /// Draws `body` into a transparent bitmap covering `rect` (view points) at
     /// `scale` pixels per point. The closure draws in view coordinates, and an
-    /// AppKit graphics context is current so text and symbols draw too.
+    /// AppKit graphics context is current so text and symbols draw too. (Keep
+    /// it premultiplied RGBA even for opaque content: an image without alpha is
+    /// converted on every draw into an RGBA bitmap once CG's converted copy is
+    /// evicted, which during a spin cost ~10 ms a frame at 4K.)
     static func render(_ rect: CGRect, scale: CGFloat, _ body: (CGContext) -> Void) -> CachedImage? {
         let r = rect.integral
         let w = Int(ceil(r.width * scale)), h = Int(ceil(r.height * scale))
@@ -91,6 +94,9 @@ final class ImageSlot<Key: Equatable> {
     private var cached: CachedImage?
     private var lastRequested: Key?
     private var lastRequestChanged = false
+    /// True while the last request returned nil because its key keeps
+    /// changing (`settle`): the caller is drawing directly, frame by frame.
+    private(set) var bypassed = false
 
     /// The image for `key`, drawn by `make` when the key changed. With
     /// `settle`, a key that changed on this request and the one before returns
@@ -104,8 +110,15 @@ final class ImageSlot<Key: Equatable> {
             lastRequested = key
             lastRequestChanged = changed
         }
-        if let cached, self.key == key { return cached }
-        if settle && changed && lastRequestChanged { return nil }
+        if let cached, self.key == key {
+            bypassed = false
+            return cached
+        }
+        if settle && changed && lastRequestChanged {
+            bypassed = true
+            return nil
+        }
+        bypassed = false
         cached = make()
         self.key = key
         return cached
@@ -116,6 +129,7 @@ final class ImageSlot<Key: Equatable> {
         cached = nil
         lastRequested = nil
         lastRequestChanged = false
+        bypassed = false
     }
 }
 

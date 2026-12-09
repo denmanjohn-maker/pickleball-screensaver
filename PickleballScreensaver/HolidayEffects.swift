@@ -352,20 +352,19 @@ final class HolidayEffects {
             }
             for p in sky { drawBat(ctx, center: pt(p.x, p.y + sin(time * 2 + p.phase) * 0.01),
                                    size: p.size * h, flap: sin(time * 11 + p.phase), facingRight: p.vx > 0) }
-            // Low green fog along the floor, fading out as it rises. Drawn as
-            // flat bands: a full-width gradient costs ~20 ms a frame at 4K,
-            // and 64 steps of at most 0.0025 alpha match its 8-bit output.
+            // Low green fog along the floor, fading out as it rises. It is drawn
+            // once into a full-width image that is copied unscaled onto whole
+            // device pixels, its top riding the breathing fog line: a
+            // translucent fill (or a stretched image) this size costs several
+            // milliseconds a frame at 4K, a plain copy about one.
             let fogTop = h * (0.28 + 0.02 * sin(time * 0.5))
-            let bands = 64
             RenderProfiler.measure(.holidayFog) {
-                ctx.setShouldAntialias(false)   // shared band edges, no seams
-                for i in 0..<bands {
-                    let y0 = fogTop * CGFloat(i) / CGFloat(bands), y1 = fogTop * CGFloat(i + 1) / CGFloat(bands)
-                    let fade = 1 - (CGFloat(i) + 0.5) / CGFloat(bands)
-                    ctx.setFillColor(rgb(0.40, 1, 0.45, 0.16 * fade))
-                    ctx.fill(CGRect(x: bounds.minX, y: bounds.minY + y0, width: w, height: y1 - y0))
+                let scale = RenderCache.deviceScale(of: ctx)
+                if let fog = fogImage(width: w, height: h, scale: scale) {
+                    let top = ((bounds.minY + fogTop) * scale).rounded() / scale
+                    ctx.draw(fog.image, in: CGRect(x: bounds.minX, y: top - fog.rect.height,
+                                                   width: fog.rect.width, height: fog.rect.height))
                 }
-                ctx.setShouldAntialias(true)
             }
         case .christmas:
             drawStars(ctx, count: 30, pt: pt, scale: h)
@@ -379,6 +378,35 @@ final class HolidayEffects {
             drawStars(ctx, count: 50, pt: pt, scale: h)
             for f in fireworks { drawFirework(ctx, f, pt: pt, scale: h) }
         }
+    }
+
+    // The fog fades over the mean fog line's height (0.28 of the view); the
+    // image reaches 0.30, the highest the line breathes, so the screen's bottom
+    // edge is always covered. Below 0.28 of the height from its top it is at
+    // full density.
+    private struct FogKey: Equatable { let width: CGFloat; let height: CGFloat; let scale: CGFloat }
+    private var fogKey: FogKey?
+    private var fogCache: CachedImage?
+
+    private func fogImage(width w: CGFloat, height h: CGFloat, scale: CGFloat) -> CachedImage? {
+        let key = FogKey(width: w, height: h, scale: scale)
+        if fogKey == key { return fogCache }
+        fogKey = key
+        let span = h * 0.28, extent = (h * 0.30 * scale).rounded(.up) / scale
+        // A real gradient, made once: full density from `span` below the top
+        // down, fading out to the top. (Per frame, 64 flat band fills stood in
+        // for it, and their shared edges left bright streak rows.)
+        guard let gradient = CGGradient(colorsSpace: RenderCache.sRGB,
+                                        colors: [rgb(0.40, 1, 0.45, 0.16), rgb(0.40, 1, 0.45, 0)] as CFArray,
+                                        locations: [0, 1]) else {
+            fogCache = nil
+            return nil
+        }
+        fogCache = RenderCache.render(CGRect(x: 0, y: 0, width: w, height: extent), scale: scale) { fog in
+            fog.drawLinearGradient(gradient, start: CGPoint(x: 0, y: extent - span),
+                                   end: CGPoint(x: 0, y: extent), options: [.drawsBeforeStartLocation])
+        }
+        return fogCache
     }
 
     private struct MoonKey: Equatable { let area: CGRect; let scale: CGFloat }
@@ -397,19 +425,31 @@ final class HolidayEffects {
         }
     }
 
-    // Christmas bulb halos: one pre-blurred sprite per color and size, drawn
-    // with the twinkle as its opacity instead of 24 live shadow blurs a frame.
-    private struct BulbKey: Equatable { let color: Int; let radius: CGFloat; let scale: CGFloat }
-    private var bulbGlows: [Int: (key: BulbKey, image: CachedImage)] = [:]
+    // Christmas bulb halos: pre-blurred sprites instead of 24 live shadow blurs
+    // a frame. They twinkle by opacity, but an image drawn with a global alpha
+    // leaves CoreGraphics' copy path (~15x slower at 4K), so each color is
+    // pre-rendered at `glowLevels` opacities and the nearest is drawn as is.
+    private static let glowLevels = 16
+    private struct BulbKey: Equatable { let radius: CGFloat; let scale: CGFloat }
+    private var bulbGlowKey: BulbKey?
+    private var bulbGlows: [Int: CachedImage] = [:]
 
-    private func bulbGlow(_ color: Int, base: CGColor, radius r: CGFloat, scale: CGFloat) -> CachedImage? {
-        let key = BulbKey(color: color, radius: r, scale: scale)
-        if let cached = bulbGlows[color], cached.key == key { return cached.image }
+    private func bulbGlow(_ color: Int, base: CGColor, opacity: CGFloat, radius r: CGFloat,
+                          scale: CGFloat) -> CachedImage? {
+        let key = BulbKey(radius: r, scale: scale)
+        if bulbGlowKey != key {
+            bulbGlowKey = key
+            bulbGlows.removeAll()
+        }
+        let level = min(Self.glowLevels, max(1, Int((opacity * CGFloat(Self.glowLevels)).rounded())))
+        let slot = color * (Self.glowLevels + 1) + level
+        if let cached = bulbGlows[slot] { return cached }
         let bulb = CGPath(ellipseIn: CGRect(x: -r * 0.75, y: -r * 1.1, width: r * 1.5, height: r * 2),
                           transform: nil)
-        guard let image = RenderCache.shadow(of: bulb, offset: .zero, blur: r * 3, color: base,
+        let tint = base.copy(alpha: base.alpha * CGFloat(level) / CGFloat(Self.glowLevels)) ?? base
+        guard let image = RenderCache.shadow(of: bulb, offset: .zero, blur: r * 3, color: tint,
                                              scale: scale) else { return nil }
-        bulbGlows[color] = (key, image)
+        bulbGlows[slot] = image
         return image
     }
 
@@ -514,15 +554,20 @@ final class HolidayEffects {
 
     // MARK: Court decals (inside the court clip, under the lines)
 
-    /// Only Halloween's court decor moves (the eyes blink); the others are
-    /// drawn into the view's cached court surface.
+    /// Only Halloween's court decor moves (the eyes blink). Everything else,
+    /// its cobwebs included, is drawn into the view's cached court surface.
     static func courtDecorAnimates(_ holiday: Holiday) -> Bool { holiday == .halloween }
 
-    func drawCourtDecor(_ ctx: CGContext, holiday: Holiday, project: (Vec3) -> CGPoint) {
+    /// `live` picks the decor that never moves (false: drawn once into the
+    /// cached court) or the animated part (true: drawn every frame); nil draws both.
+    func drawCourtDecor(_ ctx: CGContext, holiday: Holiday, project: (Vec3) -> CGPoint, live: Bool? = nil) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         let nearMid = (Court.kitchenNearZ + 0.5) / 2, farMid = (Court.kitchenFarZ + 0.5) / 2
+        let drawStatic = live != true, drawLive = live != false
         switch holiday {
+        case _ where !drawStatic && !Self.courtDecorAnimates(holiday):
+            break
         case .valentines:
             for (z, flip) in [(nearMid, false), (farMid, true)] {
                 let heart = courtShape(project, center: Vec3(x: 0, y: 0, z: z), heartFeet(size: 2.6, flip: flip))
@@ -545,7 +590,7 @@ final class HolidayEffects {
             // Cobwebs in the four corners
             ctx.setStrokeColor(rgb(0.90, 0.92, 0.95, 0.28))
             ctx.setLineWidth(0.8)
-            for corner in [(-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (1.0, 1.0)] as [(CGFloat, CGFloat)] {
+            for corner in [(-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (1.0, 1.0)] as [(CGFloat, CGFloat)] where drawStatic {
                 let sx: CGFloat = corner.0 < 0 ? 1 : -1, sz: CGFloat = corner.1 == 0 ? 1 : -1
                 let origin = Vec3(x: corner.0, y: 0, z: corner.1)
                 func at(_ a: CGFloat, _ r: CGFloat) -> CGPoint {
@@ -569,7 +614,7 @@ final class HolidayEffects {
                 ctx.strokePath()
             }
             // Glowing pumpkin-orange eyes peeking from the kitchen shadows
-            for i in 0..<3 {
+            for i in 0..<3 where drawLive {
                 let blink: CGFloat = sin(time * 0.7 + CGFloat(i) * 2.3) > -0.85 ? 1 : 0.1
                 let c = Vec3(x: -0.7 + 0.7 * CGFloat(i), y: 0, z: i == 1 ? farMid + 0.04 : nearMid - 0.04)
                 ctx.setFillColor(rgb(1, 0.85, 0.2, 0.35 * blink))
@@ -653,12 +698,36 @@ final class HolidayEffects {
         defer { ctx.restoreGState() }
         ctx.setStrokeColor(rgb(0.90, 0.06, 0.12, 0.95))
         ctx.setLineWidth(width)
-        ctx.setLineDash(phase: -time * dash * 0.8, lengths: [dash, dash])
+        // The pattern repeats every two dashes; keep the phase small as time grows.
+        ctx.setLineDash(phase: -(time * dash * 0.8).truncatingRemainder(dividingBy: dash * 2),
+                        lengths: [dash, dash])
         for (a, b) in segments { ctx.move(to: a); ctx.addLine(to: b) }
         ctx.strokePath()
     }
 
     // MARK: Net decorations (drawn with the net)
+
+    static let bulbCount = 24
+
+    /// The parts of the net decor that never move, drawn into the view's
+    /// cached net image: Christmas's light-string wire.
+    func drawNetStatic(_ ctx: CGContext, holiday: Holiday, project: (Vec3) -> CGPoint, scale: CGFloat) {
+        guard holiday == .christmas else { return }
+        func top(_ wx: CGFloat, below feet: CGFloat = 0) -> CGPoint {
+            project(Vec3(x: wx, y: Court.netTopY(wx) - feet / Court.ftPerY, z: 0.5))
+        }
+        let n = Self.bulbCount
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.setStrokeColor(rgb(0.05, 0.20, 0.08, 0.9))
+        ctx.setLineWidth(max(0.8, scale * 0.0016))
+        ctx.move(to: top(-1, below: 0.1))
+        for i in 0..<n {
+            let a = -1 + 2 * CGFloat(i) / CGFloat(n), b = -1 + 2 * CGFloat(i + 1) / CGFloat(n)
+            ctx.addQuadCurve(to: top(b, below: 0.1), control: top((a + b) / 2, below: 0.55))
+        }
+        ctx.strokePath()
+    }
 
     func drawNetDecor(_ ctx: CGContext, holiday: Holiday, project: (Vec3) -> CGPoint, scale: CGFloat) {
         ctx.saveGState()
@@ -705,27 +774,25 @@ final class HolidayEffects {
             ctx.fillEllipse(in: CGRect(x: body.x - r * 0.45, y: body.y + r * 0.2, width: r * 0.3, height: r * 0.3))
             ctx.fillEllipse(in: CGRect(x: body.x + r * 0.15, y: body.y + r * 0.2, width: r * 0.3, height: r * 0.3))
         case .christmas:
-            // Twinkling string lights draped along the tape
-            let n = 24
-            ctx.setStrokeColor(rgb(0.05, 0.20, 0.08, 0.9))
-            ctx.setLineWidth(max(0.8, scale * 0.0016))
-            ctx.move(to: top(-1, below: 0.1))
-            for i in 0..<n {
-                let a = -1 + 2 * CGFloat(i) / CGFloat(n), b = -1 + 2 * CGFloat(i + 1) / CGFloat(n)
-                ctx.addQuadCurve(to: top(b, below: 0.1), control: top((a + b) / 2, below: 0.55))
-            }
-            ctx.strokePath()
+            // Twinkling string lights draped along the tape (the wire itself
+            // is static, drawn with the cached net by `drawNetStatic`)
+            let n = Self.bulbCount
             let bulbs = Self.bulbColors
             let r = max(1.2, scale * 0.0055)
             let deviceScale = RenderCache.deviceScale(of: ctx)
+            // Halos land on whole device pixels and draw unscaled at full alpha:
+            // a plain copy instead of resampling or fading 24 sprites a frame.
+            ctx.interpolationQuality = .none
+            func snap(_ v: CGFloat) -> CGFloat { (v * deviceScale).rounded() / deviceScale }
             for i in 0..<n {
                 let wx = -1 + 2 * (CGFloat(i) + 0.5) / CGFloat(n)
                 let c = top(wx, below: 0.42)
                 let glow = 0.55 + 0.45 * sin(time * 2.5 + CGFloat(i) * 1.7)
                 let alpha = 0.35 + 0.65 * glow
-                if let halo = bulbGlow(i % 4, base: bulbs[i % 4], radius: r, scale: deviceScale) {
-                    RenderCache.draw(CachedImage(image: halo.image, rect: halo.rect.offsetBy(dx: c.x, dy: c.y),
-                                                 scale: halo.scale), in: ctx, alpha: alpha * glow)
+                if let halo = bulbGlow(i % 4, base: bulbs[i % 4], opacity: alpha * glow, radius: r,
+                                       scale: deviceScale) {
+                    ctx.draw(halo.image, in: CGRect(x: snap(halo.rect.minX + c.x), y: snap(halo.rect.minY + c.y),
+                                                    width: halo.rect.width, height: halo.rect.height))
                 }
                 ctx.setFillColor(bulbs[i % 4].copy(alpha: alpha) ?? bulbs[i % 4])
                 ctx.fillEllipse(in: CGRect(x: c.x - r * 0.75, y: c.y - r * 1.1, width: r * 1.5, height: r * 2))

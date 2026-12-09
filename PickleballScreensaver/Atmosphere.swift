@@ -59,7 +59,25 @@ struct AtmosphereState: Equatable {
 
     func draw(in context: CGContext, rect: CGRect, time: CGFloat, animate: Bool) {
         drawPeriod(in: context, rect: rect)
+        drawTint(in: context, rect: rect)
         drawCondition(in: context, rect: rect, time: animate ? time : 0)
+    }
+
+    /// The full-screen haze of fog and the darkening of a storm. They never
+    /// move, so the view bakes them into the cached background with the
+    /// time-of-day wash: a translucent fill this size costs tens of
+    /// milliseconds a frame at 4K.
+    func drawTint(in context: CGContext, rect: CGRect) {
+        switch condition {
+        case .fog:
+            context.setFillColor(red: 0.82, green: 0.88, blue: 0.90, alpha: 0.045)
+            context.fill(rect)
+        case .storm:
+            context.setFillColor(red: 0.02, green: 0.03, blue: 0.07, alpha: 0.13)
+            context.fill(rect)
+        case .clear, .cloudy, .rain, .snow:
+            break
+        }
     }
 
     /// One time-of-day gradient per period, built once instead of every frame.
@@ -97,9 +115,11 @@ struct AtmosphereState: Equatable {
         )
     }
 
-    /// True when `drawCondition` draws anything (clouds, fog, rain, snow).
+    /// True when `drawCondition` draws anything (clouds, rain, snow). The fog
+    /// and storm tints are part of the background (`drawTint`).
     var hasCondition: Bool { condition != .clear }
 
+    /// The moving weather: clouds, rain and snow.
     func drawCondition(in context: CGContext, rect: CGRect, time: CGFloat) {
         switch condition {
         case .clear:
@@ -108,30 +128,56 @@ struct AtmosphereState: Equatable {
             drawClouds(context, rect: rect, alpha: 0.045, phase: time * 0.025)
         case .fog:
             drawClouds(context, rect: rect, alpha: 0.10, phase: time * 0.012)
-            context.setFillColor(red: 0.82, green: 0.88, blue: 0.90, alpha: 0.045)
-            context.fill(rect)
         case .rain:
             drawClouds(context, rect: rect, alpha: 0.07, phase: time * 0.02)
             drawRain(context, rect: rect, time: time)
         case .snow:
             drawSnow(context, rect: rect, time: time)
         case .storm:
-            context.setFillColor(red: 0.02, green: 0.03, blue: 0.07, alpha: 0.13)
-            context.fill(rect)
             drawClouds(context, rect: rect, alpha: 0.09, phase: time * 0.018)
             drawRain(context, rect: rect, time: time)
         }
     }
 
+    // Each cloud is a translucent ellipse up to a quarter of the screen wide.
+    // Drawn once into a sprite and copied onto whole device pixels, it costs a
+    // blit instead of a large antialiased fill every frame.
+    private struct CloudKey: Hashable {
+        let width: CGFloat, height: CGFloat, alpha: CGFloat, scale: CGFloat
+    }
+    private static var cloudSprites: [CloudKey: CachedImage] = [:]
+
+    private static func cloudSprite(width: CGFloat, height: CGFloat, alpha: CGFloat,
+                                    scale: CGFloat) -> CachedImage? {
+        let key = CloudKey(width: width, height: height, alpha: alpha, scale: scale)
+        if let sprite = cloudSprites[key] { return sprite }
+        if cloudSprites.count >= 24 { cloudSprites.removeAll() }   // after resizes
+        let sprite = RenderCache.render(CGRect(x: 0, y: 0, width: width, height: height), scale: scale) {
+            $0.setFillColor(red: 0.78, green: 0.84, blue: 0.88, alpha: alpha)
+            $0.fillEllipse(in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        cloudSprites[key] = sprite
+        return sprite
+    }
+
     private func drawClouds(_ context: CGContext, rect: CGRect, alpha: CGFloat, phase: CGFloat) {
         context.saveGState()
         context.setFillColor(red: 0.78, green: 0.84, blue: 0.88, alpha: alpha)
+        context.interpolationQuality = .none
+        let scale = RenderCache.deviceScale(of: context)
+        func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
         for index in 0..<5 {
             let width = rect.width * (0.18 + CGFloat(index % 3) * 0.05)
             let height = rect.height * 0.055
             let travel = rect.width * (CGFloat(index) / 6 + phase).truncatingRemainder(dividingBy: 1.25) - width
-            context.fillEllipse(in: CGRect(x: travel, y: rect.maxY - rect.height * (0.08 + CGFloat(index) * 0.045),
-                                           width: width, height: height))
+            let cloud = CGRect(x: travel, y: rect.maxY - rect.height * (0.08 + CGFloat(index) * 0.045),
+                               width: width, height: height)
+            if let sprite = Self.cloudSprite(width: width, height: height, alpha: alpha, scale: scale) {
+                context.draw(sprite.image, in: CGRect(x: snap(cloud.minX), y: snap(cloud.minY),
+                                                      width: sprite.rect.width, height: sprite.rect.height))
+            } else {
+                context.fillEllipse(in: cloud)
+            }
         }
         context.restoreGState()
     }
