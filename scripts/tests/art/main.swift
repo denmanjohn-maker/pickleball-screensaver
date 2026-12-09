@@ -150,11 +150,24 @@ for h in Holiday.allCases {
                            project: { CGPoint(x: 80 + $0.x * 100, y: 20 + $0.z * 130 + $0.y * 60) },
                            pixelsPerFoot: { _ in 8 })
         festive.drawBall(ctx, holiday: h, theme: AppearancePreset.classic.theme,
-                         center: CGPoint(x: 160, y: 90), radius: 12, spin: 0.7)
+                         center: CGPoint(x: 160, y: 90), radius: 12, spin: 0.7, heading: 0.4)
     }
     let sky = festive.sky.count, bursts = festive.bursts.count
     check(bitmap(draw: draw) == bitmap(draw: draw) && festive.sky.count == sky && festive.bursts.count == bursts,
           "\(h) redraw mutated decor")
+    // Paddle costumes keep the sprite's size, so the grip pivot and face
+    // center the view measures from paddle.png still line up
+    if let spriteCtx = CGContext(data: nil, width: 52, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                 space: RenderCache.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+        spriteCtx.setFillColor(CGColor(gray: 0.5, alpha: 1))
+        spriteCtx.fill(CGRect(x: 0, y: 0, width: 52, height: 100))
+        let costume = spriteCtx.makeImage().flatMap {
+            HolidayCostumes.paddleSprite(holiday: h, base: $0, team: AppearancePreset.classic.theme.teamA)
+        }
+        check(costume?.width == 52 && costume?.height == 100, "\(h) paddle costume changed the sprite size")
+    } else {
+        check(false, "Could not make a test paddle sprite")
+    }
     festive.reset()
     check(festive.sky.isEmpty && festive.bursts.isEmpty && festive.fireworks.isEmpty && festive.time == 0,
           "\(h) reset left decor")

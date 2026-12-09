@@ -26,10 +26,10 @@ preserved.
 | Sun-Faded Rec League | A nostalgic community court in weathered olive, faded teal, and warm cream, with subtle sun-worn grain. |
 | Saturday Broadcast | Saturated teal and navy, golden court lines, broadcast-style accents, and a faint CRT scanline finish. |
 | Picture Reveal | A selected photo hides under a silver court. The ball's path erases the cover in stripes, revealing more of the picture as the game goes on; each finished game shows the whole photo, then a new one starts covered. Use a Photos album (through the optional Pickleball Photos menu bar helper), a security-scoped local folder, or random [Lorem Picsum](https://picsum.photos) photos; a built-in image is used offline. |
-| Love Match | Valentine's Day: a rose court with heart decals, a hot-pink heart-shaped ball, heart bursts on bounces, hearts floating up the sky, and a scoreboard that calls zero "LOVE". |
-| Haunted Court | Halloween: glowing orange lines on a moonlit court, cobwebbed corners, a jack-o'-lantern ball, slime splats, tiny ghosts off every paddle, a dangling spider, bats, and green fog. |
-| Candy Cane Classic | Christmas: evergreen and crimson court with candy-cane lines, twinkling string lights on a tinsel net, a glass-ornament ball, snowflake bounces, and falling snow. |
-| Star-Spangled Smash | 4th of July: a flag-styled court (striped kitchen, starry service boxes), bunting, a red-white-and-blue comet ball, spark bursts, and fireworks, with a big one after every rally. |
+| Love Match | Valentine's Day: a rose court with heart decals, upside-down-heart paddles, a Cupid's-arrow ball, heart bursts on bounces, hearts floating up the sky, and a Cupids vs Sweethearts scoreboard that calls zero "LOVE". |
+| Haunted Court | Halloween: glowing orange lines on a moonlit court, cobwebbed corners, jack-o'-lantern paddles, a glowing eyeball for a ball, slime splats, tiny ghosts off every paddle, a dangling spider, bats, green fog, and Ghouls vs Goblins on the scoreboard. |
+| Candy Cane Classic | Christmas: evergreen and crimson court with candy-cane lines, twinkling string lights on a tinsel net, Christmas-tree paddles, a snowball that splats on every bounce, falling snow, and Elves vs Reindeer on the scoreboard. |
+| Star-Spangled Smash | 4th of July: a flag-styled court (striped kitchen, starry service boxes), bunting, stars-and-stripes star paddles, a bottle-rocket ball, spark bursts, and fireworks, with a big one after every rally; Stars vs Stripes on the scoreboard. |
 | Holiday Auto | Wears Love Match all February, Star-Spangled Smash all July, Haunted Court all October, Candy Cane Classic all December, and Classic the rest of the year. Switches over on its own at the start of the month. |
 
 These are mutually exclusive presets, not stacked effects. Rotation can sequence

@@ -156,7 +156,13 @@ copied or uploaded and decoding stays off the render thread. Appearance changes,
 reseeds, and format changes reset visual history.
 `HolidayEffects.swift` owns the four holiday looks: sky decor (hearts, bats and
 moon, snow, fireworks), court decals, net decorations, impact bursts, and costumed
-ball/trail renderers. It reads the same `ArtFrame` events, uses its own SplitMix64
+ball/trail renderers (Cupid's arrow, eyeball, snowball, bottle rocket; the arrow
+and rocket follow the ball's on-screen heading). `HolidayCostumes.swift` renders
+each holiday's paddle costume (upside-down heart, jack-o'-lantern, Christmas
+tree, stars-and-stripes star) once per theme into a `paddle.png`-sized bitmap
+that keeps the sprite's handle, so the grip pivot and face-center contact are
+unchanged; holidays also rename TEAM A/B (`Holiday.teamNames`). HolidayEffects
+reads the same `ArtFrame` events, uses its own SplitMix64
 RNG (never the rally RNG), caps sky/burst/firework counts, and freezes the sky
 under Reduce motion.
 
