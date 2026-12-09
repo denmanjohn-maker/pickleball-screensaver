@@ -877,12 +877,9 @@ class PickleballScreensaverView: ScreenSaverView {
         lap(2)
         let items = RenderProfiler.measure(.overlayKeys) { overlayItems(scale: scale) }
         lap(3)
-        ctx.saveGState()
-        ctx.interpolationQuality = .medium   // the card shadows are stretched up
         for item in items {
             RenderCache.draw(item.image, in: ctx, alpha: item.alpha)
         }
-        ctx.restoreGState()
         lap(4)
     }
 
@@ -1110,10 +1107,19 @@ class PickleballScreensaverView: ScreenSaverView {
                     }
                     // `setShadow` in the card bitmap measured these in device
                     // pixels; `shadow(of:)` takes points, so keep the same size.
-                    return RenderCache.shadow(of: path, offset: CGSize(width: 0, height: -rail.pad * 0.3 / scale),
-                                              blur: rail.pad / scale,
-                                              color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.22),
-                                              scale: max(0.05, scale / 4))
+                    guard let small = RenderCache.shadow(of: path,
+                                                         offset: CGSize(width: 0, height: -rail.pad * 0.3 / scale),
+                                                         blur: rail.pad / scale,
+                                                         color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.22),
+                                                         scale: max(0.05, scale / 4))
+                    else { return nil }
+                    if self.layerMode { return small }
+                    // One context (previews, tests, the bench) has no compositor:
+                    // stretch it once here, so each frame is an unscaled blit.
+                    return RenderCache.render(small.rect, scale: scale) { ctx in
+                        ctx.interpolationQuality = .medium
+                        ctx.draw(small.image, in: small.rect)
+                    }
                 }
                 railShadow = (key, shadow)
                 guard let full else { return nil }

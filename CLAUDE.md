@@ -52,7 +52,8 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
 - `--rotation=classic,blacklight,…` / `--rotation-minutes=N` — synthetic appearance rotation
 - `--prepare-async` — prepare a new appearance off the main thread and switch when it
   is ready, as a window does (for benches: frames then depend on thread timing). A
-  bench prints the frame and cost of each switch in its timed frames
+  bench prints the frame and cost of each switch in its timed frames (with `--bench-spans`,
+  that frame's spans too)
 - `--weather=CODE --local-time=HH:MM [--day|--night]` — synthetic atmosphere
 - `--widgets[=METRO]` — weather and tournament cards with fixed sample data (no
   network) for a tracked metro (default Dallas); the sample weather leaves the
@@ -176,7 +177,8 @@ offset or a stretch makes it slower than a translucent fill (~2.5 ms/Mpx; see
 `--bench-fills`). So the Halloween fog is a full-width image moved by whole pixels,
 the Christmas bulb halos are pre-rendered at 16 opacities, and the static weather
 tints (fog haze, storm dimming) are part of the cached background. The rail cards'
-drop shadows are a quarter-scale overlay image under the rail (`rail-shadow`), and
+drop shadows are a quarter-scale overlay image under the rail (`rail-shadow`; one-context drawing stretches it once when
+built), and
 the rail and score images are cropped to what they draw (`RenderCache.crop`); bound
 any transparency layer with a clip, or its shadow blurs the whole bitmap. Large
 translucent shapes whose only motion is position or opacity belong in a
