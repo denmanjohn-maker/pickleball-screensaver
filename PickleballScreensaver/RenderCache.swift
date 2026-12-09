@@ -99,6 +99,26 @@ enum RenderCache {
                            scale: scale)
     }
 
+    /// The part of `cached` that covers `area` (view points), widened to whole
+    /// device pixels. The pixels are shared, not copied: an overlay drawn into
+    /// a wide bitmap is cropped to what it drew, so its layer composites (and
+    /// its image uploads) only that.
+    static func crop(_ cached: CachedImage, to area: CGRect) -> CachedImage {
+        let r = cached.rect, s = cached.scale
+        let w = CGFloat(cached.image.width), h = CGFloat(cached.image.height)
+        let x0 = max(0, ((area.minX - r.minX) * s).rounded(.down))
+        let x1 = min(w, ((area.maxX - r.minX) * s).rounded(.up))
+        let y0 = max(0, ((r.maxY - area.maxY) * s).rounded(.down))   // from the top
+        let y1 = min(h, ((r.maxY - area.minY) * s).rounded(.up))
+        guard x1 > x0, y1 > y0,
+              let image = cached.image.cropping(to: CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
+        else { return cached }
+        return CachedImage(image: image,
+                           rect: CGRect(x: r.minX + x0 / s, y: r.maxY - y1 / s,
+                                        width: (x1 - x0) / s, height: (y1 - y0) / s),
+                           scale: s)
+    }
+
     static func draw(_ cached: CachedImage, in ctx: CGContext, alpha: CGFloat = 1) {
         guard alpha > 0 else { return }
         if alpha < 1 {
@@ -301,7 +321,7 @@ enum RenderSpan: Int, CaseIterable {
     case background, holidaySky, holidayFog, weather, ghosts
     case courtImages, court, courtShadow, floorArt, courtLines, candyCane
     case bursts, ballShadow, trail, halos, paddles, paddleShadow, paddleSprite, ball, net, netDecor
-    case overlayKeys, overlayRail, overlayRows, overlayScore, overlayClock, overlayScanlines
+    case overlayKeys, overlayRail, overlayRailShadow, overlayRows, overlayScore, overlayClock, overlayScanlines
 
     var label: String {
         switch self {
@@ -328,6 +348,7 @@ enum RenderSpan: Int, CaseIterable {
         case .netDecor: return "net-decor"
         case .overlayKeys: return "overlay-keys"
         case .overlayRail: return "overlay-rail"
+        case .overlayRailShadow: return "overlay-rail-shadow"
         case .overlayRows: return "overlay-rows"
         case .overlayScore: return "overlay-score"
         case .overlayClock: return "overlay-clock"

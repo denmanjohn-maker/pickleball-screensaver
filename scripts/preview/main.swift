@@ -475,6 +475,14 @@ if bench {
         // switched and what it cost.
         var shownPreset = view.appearancePreset
         var switches: [String] = []
+        func line(_ totals: [UInt64], per divisor: Double, floor: Double) -> String {
+            let spans = RenderSpan.allCases
+                .map { (label: $0.label, value: ms(totals[$0.rawValue]) / divisor) }
+                .filter { $0.value >= floor }
+                .sorted { $0.value > $1.value }
+                .map { "\($0.label) \(String(format: "%.2f", $0.value))" }
+            return spans.isEmpty ? "none" : spans.joined(separator: ", ")
+        }
         for frame in 0..<frames {
             clock += 1.0 / Double(fps)
             if let dateBase { view.previewDate = Date(timeIntervalSince1970: dateBase + clock) }
@@ -485,6 +493,8 @@ if bench {
                 coldSpans = RenderProfiler.totalNs
                 RenderProfiler.reset()
             }
+            // Spans before this frame, to split a switch frame's cost.
+            let spansBefore = benchSpans && frame > 0 ? RenderProfiler.totalNs : []
             let t0 = DispatchTime.now().uptimeNanoseconds
             view.step(now: clock, dt: 1 / CGFloat(fps))
             let t1 = DispatchTime.now().uptimeNanoseconds
@@ -502,6 +512,11 @@ if bench {
                 shownPreset = view.appearancePreset
                 switches.append(String(format: "%@ at frame %d: step %.1f ms, draw %.1f ms",
                                        shownPreset.rawValue, frame, ms(t1 - t0), ms(t2 - t1)))
+                if !spansBefore.isEmpty {
+                    let after = RenderProfiler.totalNs
+                    let delta = zip(after, spansBefore).map { $0 &- $1 }
+                    switches.append("  its spans: " + line(delta, per: 1, floor: 0.5))
+                }
             }
             if frame > 0 {
                 for (i, v) in view.lastPassMs.enumerated() { passTotals[i] += v }
@@ -519,16 +534,8 @@ if bench {
                          windowMs, compositeMs, p[0], p[1], p[2], p[3], p[4])
         print(pad(name, 22) + row)
         if countLobs { print("    lobs: \(lobs) in the timed frames; \(lobNote)") }
-        for note in switches { print("    switched to " + note) }
+        for note in switches { print(note.hasPrefix(" ") ? "    " + note : "    switched to " + note) }
         if benchSpans {
-            func line(_ totals: [UInt64], per divisor: Double, floor: Double) -> String {
-                let spans = RenderSpan.allCases
-                    .map { (label: $0.label, value: ms(totals[$0.rawValue]) / divisor) }
-                    .filter { $0.value >= floor }
-                    .sorted { $0.value > $1.value }
-                    .map { "\($0.label) \(String(format: "%.2f", $0.value))" }
-                return spans.isEmpty ? "none" : spans.joined(separator: ", ")
-            }
             print("    spans: " + line(RenderProfiler.totalNs, per: steady, floor: 0.005))
             // The first frame builds every cache: where its time went
             if !coldSpans.isEmpty { print("    cold spans: " + line(coldSpans, per: 1, floor: 1)) }
