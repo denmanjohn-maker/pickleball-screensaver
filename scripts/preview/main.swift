@@ -363,11 +363,17 @@ if bench {
     let header = "   draw ms       p95       max    cold   step ms     fps |  window   comp |   base    sky  scene   keys  overlay"
     print(pad("appearance", 22) + header)
     RenderProfiler.enabled = benchSpans
-    // A --force-lob bench reports how many lobs fell in the timed frames, so the
-    // run can be checked to have exercised the lob zoom.
+    // A --force-lob bench warms up until a lob is struck, so timing starts with
+    // the lob zoom, and reports how many lobs fell in the timed frames.
     let countLobs = args.contains("--force-lob")
     let priorSink = view.simStats
     var lobs = 0
+    if countLobs {
+        view.simStats = { line in
+            priorSink?(line)
+            if line.hasPrefix("shot ") && line.contains(" type=lob ") { lobs += 1 }
+        }
+    }
     for preset in presets {
         if let preset {
             view.applyAppearance(preset)
@@ -376,18 +382,23 @@ if bench {
             view.resetCamera()
         }
         var clock = startClock
-        for _ in 0..<warmupSteps {
+        func warmStep() {
             clock += 1.0 / Double(fps)
             if let dateBase { view.previewDate = Date(timeIntervalSince1970: dateBase + clock) }
             view.step(now: clock, dt: 1 / CGFloat(fps))
         }
-        if countLobs {
-            lobs = 0
-            view.simStats = { line in
-                priorSink?(line)
-                if line.hasPrefix("shot ") && line.contains(" type=lob ") { lobs += 1 }
-            }
+        for _ in 0..<warmupSteps { warmStep() }
+        lobs = 0
+        var lobWait = 0
+        while countLobs && lobs == 0 && lobWait < 120 * fps {
+            warmStep()
+            lobWait += 1
         }
+        let lobNote = countLobs
+            ? (lobs > 0 ? "timing began at a lob, \(String(format: "%.1f", Double(lobWait) / Double(fps))) s after the warm-up"
+                        : "no lob within 120 s of the warm-up")
+            : ""
+        lobs = 0
         var drawTimes: [Double] = [], stepTimes: [Double] = []
         drawTimes.reserveCapacity(frames); stepTimes.reserveCapacity(frames)
         var passTotals = [Double](repeating: 0, count: 5)
@@ -413,7 +424,6 @@ if bench {
                 for (i, v) in view.lastPassMs.enumerated() { passTotals[i] += v }
             }
         }
-        view.simStats = priorSink
         let steady = Double(frames - 1)
         let d = stats(Array(drawTimes.dropFirst())), st = stats(Array(stepTimes.dropFirst()))
         let name = (preset ?? view.appearancePreset).rawValue
@@ -425,7 +435,7 @@ if bench {
                          d.mean, d.p95, d.max, drawTimes[0], st.mean, fpsEstimate,
                          windowMs, compositeMs, p[0], p[1], p[2], p[3], p[4])
         print(pad(name, 22) + row)
-        if countLobs { print("    lobs: \(lobs)") }
+        if countLobs { print("    lobs: \(lobs) in the timed frames; \(lobNote)") }
         if benchSpans {
             let spans = RenderSpan.allCases
                 .map { (label: $0.label, value: ms(RenderProfiler.totalNs[$0.rawValue]) / steady) }
@@ -435,6 +445,7 @@ if bench {
             print("    spans: " + (spans.isEmpty ? "none" : spans.joined(separator: ", ")))
         }
     }
+    view.simStats = priorSink
     exit(0)
 }
 

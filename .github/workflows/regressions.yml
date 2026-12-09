@@ -54,8 +54,8 @@ jobs:
           bench 2 90 --bench-all --bench-layers
           echo "== through a turntable spin =="
           bench 4 59 --motion=standard --bench-all --bench-spans
-          echo "== lob zooms (mid-rally after 20 s; each row counts the lobs it timed) =="
-          bench 6 90 --force-lob --bench-warmup=20 --bench-all --bench-spans
+          echo "== lob zooms (timing starts at the first lob after 10 s; each row counts its lobs) =="
+          bench 4 90 --force-lob --bench-warmup=10 --bench-all --bench-spans
           echo "== weather: rain, fog, snow, storm (classic) =="
           for code in 61 45 71 95; do bench 2 90 --appearance=classic --weather=$code --bench --bench-spans; done
           echo "== ambient ghosts after 30 s (classic, layer passes) =="
