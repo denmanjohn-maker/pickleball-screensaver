@@ -877,9 +877,12 @@ class PickleballScreensaverView: ScreenSaverView {
         lap(2)
         let items = RenderProfiler.measure(.overlayKeys) { overlayItems(scale: scale) }
         lap(3)
+        ctx.saveGState()
+        ctx.interpolationQuality = .medium   // the card shadows are stretched up
         for item in items {
             RenderCache.draw(item.image, in: ctx, alpha: item.alpha)
         }
+        ctx.restoreGState()
         lap(4)
     }
 
@@ -1049,10 +1052,14 @@ class PickleballScreensaverView: ScreenSaverView {
 
     /// Stacking order of the overlay layers (higher draws on top).
     private static let overlayOrder: [String: CGFloat] = [
-        "rail": 1, "tournament-rows": 2, "score": 3, "banner": 4, "clock": 5, "scanlines": 6, "stats": 7,
+        "rail-shadow": 0.5, "rail": 1, "tournament-rows": 2, "score": 3, "banner": 4, "clock": 5, "scanlines": 6, "stats": 7,
     ]
 
     private let railSlot = ImageSlot<String>()
+    /// The rail cards' drop shadows, made with the rail image for the same key.
+    private var railShadow: (key: String, image: CachedImage?)?
+    /// Collects the rects of the cards drawn while the rail image renders.
+    private var collectedCards: [CGRect]?
     private let tournamentRowsSlot = ImageSlot<String>()
     private let scoreSlot = ImageSlot<String>()
     private let bannerSlot = ImageSlot<String>()
@@ -1082,14 +1089,41 @@ class PickleballScreensaverView: ScreenSaverView {
             let key = common + "|w\(weatherProvider?.revision ?? -1)|t\(tournamentProvider?.revision ?? -1)"
                 + "|d\(drill?.name ?? "-")"
             if let image = railSlot.image(for: key, make: {
-                RenderProfiler.measure(.overlayRail) { RenderCache.render(railArea, scale: scale) { ctx in
+                collectedCards = []
+                defer { collectedCards = nil }
+                let full = RenderProfiler.measure(.overlayRail) { RenderCache.render(railArea, scale: scale) { ctx in
                     _ = self.drawWeather(ctx: ctx, rect: rect, rail: rail, top: rect.height * 0.95)
                     _ = self.drawTournaments(ctx: ctx, rect: rect, rail: rail,
                                              top: tournamentTop, part: .chrome)
                     if let drill { self.drawDrill(ctx: ctx, rect: rect, rail: rail, bottom: rect.height * 0.05,
                                                   drill: drill) }
                 } }
+                // The cards' soft shadows were 2-3 Mpx of full-resolution blur
+                // at 4K; at a quarter of the scale they are a small image the
+                // compositor stretches under the cards.
+                let cards = collectedCards ?? []
+                let shadow = RenderProfiler.measure(.overlayRailShadow) { () -> CachedImage? in
+                    guard !cards.isEmpty else { return nil }
+                    let path = CGMutablePath()
+                    for card in cards {
+                        path.addRoundedRect(in: card, cornerWidth: rail.corner, cornerHeight: rail.corner)
+                    }
+                    // `setShadow` in the card bitmap measured these in device
+                    // pixels; `shadow(of:)` takes points, so keep the same size.
+                    return RenderCache.shadow(of: path, offset: CGSize(width: 0, height: -rail.pad * 0.3 / scale),
+                                              blur: rail.pad / scale,
+                                              color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.22),
+                                              scale: max(0.05, scale / 4))
+                }
+                railShadow = (key, shadow)
+                guard let full else { return nil }
+                guard let first = cards.first else { return full }
+                return RenderCache.crop(full, to: cards.dropFirst().reduce(first) { $0.union($1) }
+                                                    .insetBy(dx: -2, dy: -2))
             }) {
+                if let shadow = railShadow, shadow.key == key, let shadowImage = shadow.image {
+                    items.append(OverlayItem(id: "rail-shadow", image: shadowImage, alpha: 1))
+                }
                 items.append(OverlayItem(id: "rail", image: image, alpha: 1))
             }
         }
@@ -1117,8 +1151,10 @@ class PickleballScreensaverView: ScreenSaverView {
             + "|\(engine.serverNumber)|\(engine.format)|\(engine.nearGames)-\(engine.farGames)"
         let scoreArea = CGRect(x: 0, y: scoreY - scoreSize * 3, width: rect.width, height: scoreSize * 5.5)
         if let image = scoreSlot.image(for: scoreKey, make: {
-            RenderProfiler.measure(.overlayScore) {
-                RenderCache.render(scoreArea, scale: scale) { self.drawScoreboard(ctx: $0, rect: rect) }
+            RenderProfiler.measure(.overlayScore) { () -> CachedImage? in
+                var drawn = CGRect.null
+                let full = RenderCache.render(scoreArea, scale: scale) { drawn = self.drawScoreboard(ctx: $0, rect: rect) }
+                return full.map { drawn.isNull ? $0 : RenderCache.crop($0, to: drawn.insetBy(dx: -2, dy: -2)) }
             }
         }) {
             items.append(OverlayItem(id: "score", image: image, alpha: 1))
@@ -2206,12 +2242,15 @@ class PickleballScreensaverView: ScreenSaverView {
 
     // Translucent rounded "glass" panel background, shared by the rail cards,
     // the scoreboard pill, and the floating court clock
-    private func drawGlassPanel(_ ctx: CGContext, rect: CGRect, corner: CGFloat, shadowBlur: CGFloat,
+    /// `shadowBlur` nil leaves the shadow out (drawn apart, under the panel).
+    private func drawGlassPanel(_ ctx: CGContext, rect: CGRect, corner: CGFloat, shadowBlur: CGFloat?,
                                 fillColor: CGColor? = nil) {
         let path = CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -shadowBlur * 0.3), blur: shadowBlur,
-                      color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.22))
+        if let shadowBlur {
+            ctx.setShadow(offset: CGSize(width: 0, height: -shadowBlur * 0.3), blur: shadowBlur,
+                          color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.22))
+        }
         ctx.setFillColor(fillColor ?? theme.glassFill)
         ctx.addPath(path); ctx.fillPath()
         ctx.restoreGState()
@@ -2226,7 +2265,12 @@ class PickleballScreensaverView: ScreenSaverView {
                           draw: Bool = true) -> CGRect {
         let rect = CGRect(x: rail.x, y: top - height, width: rail.width, height: height)
         if draw {
-            drawGlassPanel(ctx, rect: rect, corner: rail.corner, shadowBlur: rail.pad, fillColor: theme.cardFill)
+            if collectedCards != nil {
+                collectedCards?.append(rect)   // its shadow is drawn apart (overlayItems)
+                drawGlassPanel(ctx, rect: rect, corner: rail.corner, shadowBlur: nil, fillColor: theme.cardFill)
+            } else {
+                drawGlassPanel(ctx, rect: rect, corner: rail.corner, shadowBlur: rail.pad, fillColor: theme.cardFill)
+            }
         }
         return rect.insetBy(dx: rail.pad, dy: rail.pad)
     }
@@ -2739,7 +2783,9 @@ class PickleballScreensaverView: ScreenSaverView {
         return attrs
     }
 
-    private func drawScoreboard(ctx: CGContext, rect: NSRect) {
+    /// Returns the bounds of what it drew.
+    @discardableResult
+    private func drawScoreboard(ctx: CGContext, rect: NSRect) -> CGRect {
         let size = overlayUnit(rect) * 0.038
         let y = rect.height * 0.18
 
@@ -2760,8 +2806,10 @@ class PickleballScreensaverView: ScreenSaverView {
         let padX = size * 1.5, padY = size * 0.42
         let pill = CGRect(x: x0 - padX, y: y - padY, width: sz.width + padX * 2, height: sz.height + padY * 2)
         drawGlassPanel(ctx, rect: pill, corner: pill.height / 2, shadowBlur: 0)
+        var drawn = pill
 
         score.draw(at: NSPoint(x: x0, y: y))
+        drawn = drawn.union(CGRect(origin: NSPoint(x: x0, y: y), size: sz))
 
         // Serve dot (ball-yellow) beside the serving side; doubles adds the
         // server number (the third number of the real 0-0-2 call)
@@ -2769,14 +2817,18 @@ class PickleballScreensaverView: ScreenSaverView {
         let nearServing = engine.nearServing
         let dotX = nearServing ? x0 - r * 3 : x0 + sz.width + r
         ctx.setFillColor(accentYellow.withAlphaComponent(0.85).cgColor)
-        ctx.fillEllipse(in: CGRect(x: dotX, y: y + sz.height * 0.38 - r, width: r * 2, height: r * 2))
+        let dot = CGRect(x: dotX, y: y + sz.height * 0.38 - r, width: r * 2, height: r * 2)
+        ctx.fillEllipse(in: dot)
+        drawn = drawn.union(dot)
         if engine.format == .doubles {
             let sn = NSAttributedString(string: "\(engine.serverNumber)",
                                         attributes: textAttrs(size * 0.52, .bold, alpha: 0.70,
                                                               color: accentYellow, monoDigits: true))
             let snSz = sn.size()
             let snX = nearServing ? dotX - snSz.width - r : dotX + r * 2 + r
-            sn.draw(at: NSPoint(x: snX, y: y + sz.height * 0.38 - snSz.height / 2))
+            let snOrigin = NSPoint(x: snX, y: y + sz.height * 0.38 - snSz.height / 2)
+            sn.draw(at: snOrigin)
+            drawn = drawn.union(CGRect(origin: snOrigin, size: snSz))
         }
 
         // Games tally above the pill once a game has been won
@@ -2785,8 +2837,11 @@ class PickleballScreensaverView: ScreenSaverView {
                                            attributes: textAttrs(size * 0.45, .semibold, alpha: 0.40,
                                                                  kern: size * 0.04))
             let gsz = games.size()
-            games.draw(at: NSPoint(x: sceneRect.midX - gsz.width / 2, y: pill.minY - gsz.height * 1.3))
+            let gOrigin = NSPoint(x: sceneRect.midX - gsz.width / 2, y: pill.minY - gsz.height * 1.3)
+            games.draw(at: gOrigin)
+            drawn = drawn.union(CGRect(origin: gOrigin, size: gsz))
         }
+        return drawn
     }
 
     /// The GAME banner above the scoreboard pill, at full opacity: its pulse is

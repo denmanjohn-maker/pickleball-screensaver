@@ -175,7 +175,10 @@ per-frame image draw is cheap only unscaled, on whole device pixels and at alpha
 offset or a stretch makes it slower than a translucent fill (~2.5 ms/Mpx; see
 `--bench-fills`). So the Halloween fog is a full-width image moved by whole pixels,
 the Christmas bulb halos are pre-rendered at 16 opacities, and the static weather
-tints (fog haze, storm dimming) are part of the cached background. Large
+tints (fog haze, storm dimming) are part of the cached background. The rail cards'
+drop shadows are a quarter-scale overlay image under the rail (`rail-shadow`), and
+the rail and score images are cropped to what they draw (`RenderCache.crop`); bound
+any transparency layer with a clip, or its shadow blurs the whole bitmap. Large
 translucent shapes whose only motion is position or opacity belong in a
 `CompositeSprite`, not a pass. Stroke or fill small disjoint shapes one path at a
 time when together they would span much of the screen: CoreGraphics rasterizes a
