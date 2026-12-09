@@ -775,12 +775,28 @@ class PickleballScreensaverView: ScreenSaverView {
         lap(4)
     }
 
-    /// Benchmark only: draws one frame the way the window path does. The sky
-    /// and the scene each go into their own backing store, cleared first as
-    /// Core Animation clears a layer before drawing it, and the sky is skipped
-    /// while its layer would be hidden. The background and overlays are only
-    /// built (their keys checked), because in a window they are composited.
-    func drawLayerPasses(sky: CGContext, scene: CGContext) {
+    /// True while drawing for a window's layers (or the benchmark's imitation
+    /// of them): the court, its lines, the floor art and the composited sky
+    /// sprites are layers of their own, so the passes leave them out.
+    private var compositing: Bool { layerMode || benchCompositing }
+    private var benchCompositing = false
+
+    /// The images and placements of every layer that only moves or fades:
+    /// the court and its lines (`courtLayerImages`) and the sky sprites.
+    /// Call once per frame, before the passes draw.
+    private func prepareComposite(scale: CGFloat) -> [CompositeSprite] {
+        courtLayerImages = courtImages(scale: scale)
+        guard drawsHolidaySky, let h = appearancePreset.holiday else { return [] }
+        return holiday.skySprites(holiday: h, bounds: bounds, scale: scale)
+    }
+
+    /// Benchmark only: draws one frame the way the window path does. The sky,
+    /// the floor art and the scene each go into their own backing store,
+    /// cleared first as Core Animation clears a layer before drawing it, and
+    /// the sky and floor are skipped while their layers would be hidden. The
+    /// background, court, lines, sky sprites and overlays are only built
+    /// (their keys checked), because in a window they are composited.
+    func drawLayerPasses(sky: CGContext, scene: CGContext, floor: CGContext) {
         guard !layerMode else { return }
         var mark = DispatchTime.now().uptimeNanoseconds
         func lap(_ i: Int) {
@@ -788,22 +804,38 @@ class PickleballScreensaverView: ScreenSaverView {
             lastPassMs[i] = Double(now &- mark) / 1_000_000
             mark = now
         }
-        func paint(_ ctx: CGContext, _ body: (CGContext) -> Void) {
+        func paint(_ ctx: CGContext, clear area: CGRect, _ body: (CGContext) -> Void) {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-            ctx.clear(bounds)
+            ctx.clear(area)
             body(ctx)
             NSGraphicsContext.restoreGraphicsState()
         }
+        benchCompositing = true
+        defer { benchCompositing = false }
         let scale = RenderCache.deviceScale(of: scene)
         _ = baseBackground(scale: scale)
         lap(0)
-        if !skyIsEmpty { paint(sky) { drawSkyPass($0) } }
+        let keysStart = DispatchTime.now().uptimeNanoseconds
+        _ = prepareComposite(scale: scale)
+        let keysNs = DispatchTime.now().uptimeNanoseconds &- keysStart
+        mark = DispatchTime.now().uptimeNanoseconds
+        if !skyIsEmpty { paint(sky, clear: bounds) { drawSkyPass($0) } }
         lap(1)
-        paint(scene) { drawScenePass($0) }
+        if courtLayerImages != nil && drawsFloorArt {
+            let area = floorRegion
+            paint(floor, clear: area) { ctx in
+                ctx.saveGState()
+                ctx.clip(to: area)
+                drawFloorArt(ctx, corners: courtCorners, scale: scale)
+                ctx.restoreGState()
+            }
+        }
+        paint(scene, clear: bounds) { drawScenePass($0) }
         lap(2)
         _ = RenderProfiler.measure(.overlayKeys) { overlayItems(scale: scale) }
         lap(3)
+        lastPassMs[3] += Double(keysNs) / 1_000_000
         lap(4)
     }
 
@@ -1062,13 +1094,19 @@ class PickleballScreensaverView: ScreenSaverView {
         let state = atmosphere ?? currentAtmosphere()
         state.drawPeriod(in: ctx, rect: rect)
         state.drawTint(in: ctx, rect: rect)
+        // Sky decor that never moves (the Halloween moon) is part of the base.
+        if drawsHolidaySky, let h = appearancePreset.holiday {
+            holiday.drawStaticSky(ctx, holiday: h, bounds: rect)
+        }
     }
 
     /// The animated backdrop: holiday sky, weather, and the ambient ghosts.
     private func drawSkyPass(_ ctx: CGContext) {
         let state = atmosphere ?? currentAtmosphere()
         if drawsHolidaySky, let h = appearancePreset.holiday {
-            RenderProfiler.measure(.holidaySky) { holiday.drawSky(ctx, holiday: h, bounds: bounds) }
+            RenderProfiler.measure(.holidaySky) {
+                holiday.drawSky(ctx, holiday: h, bounds: bounds, composited: compositing)
+            }
         }
         if state.hasCondition {
             RenderProfiler.measure(.weather) {
@@ -1230,49 +1268,68 @@ class PickleballScreensaverView: ScreenSaverView {
     private var courtShadowMargin: CGFloat { bounds.height * 0.11 + 4 }
     private var glowBlur: CGFloat { bounds.height * 0.012 * theme.glowStrength }
 
-    private func drawCourt(ctx: CGContext) {
-        let scale = RenderCache.deviceScale(of: ctx)
+    /// The cached court surface and lines for `scale`, or nil while the camera
+    /// moves (their key changes every frame) and they are drawn directly.
+    /// Call once per frame: the slots tell a moving camera from a single change
+    /// by how often the key changes between requests.
+    private func courtImages(scale: CGFloat) -> (court: CachedImage, lines: CachedImage)? {
         let key = courtKey(scale: scale)
         let corners = courtCorners
-
-        RenderProfiler.measure(.court) {
-            if let cached = courtSlot.image(for: key, settle: true, make: {
-                RenderCache.render(region(corners, margin: courtShadowMargin), scale: scale) {
-                    self.drawCourtSurface($0, corners: corners, key: key)
-                }
-            }) {
-                RenderCache.draw(cached, in: ctx)
-            } else {
-                drawCourtSurface(ctx, corners: corners, key: key)
+        let court = courtSlot.image(for: key, settle: true) {
+            RenderCache.render(region(corners, margin: courtShadowMargin), scale: scale) {
+                self.drawCourtSurface($0, corners: corners, key: key)
             }
         }
+        let lines = courtLinesSlot.image(for: key, settle: true) {
+            RenderCache.render(region(corners, margin: glowBlur * 2.5 + 4), scale: scale) {
+                self.drawCourtLines($0, corners: corners)
+            }
+        }
+        guard let court, let lines else { return nil }
+        return (court, lines)
+    }
 
-        // Live floor art, clipped to the court like the grain beneath it
-        RenderProfiler.measure(.floorArt) {
-            ctx.saveGState()
-            ctx.addPath(Self.closedPath(corners))
-            ctx.clip()
-            if appearancePreset == .pictureReveal {
-                reveal.draw(ctx, corners: corners, scale: scale)
-            } else if appearancePreset != .inkPaper {
-                art.drawFloor(ctx, preset: appearancePreset, theme: theme, project: proj,
-                              courtCorners: corners)
-                if let h = appearancePreset.holiday, HolidayEffects.courtDecorAnimates(h) {
-                    holiday.drawCourtDecor(ctx, holiday: h, project: proj, live: true)
+    /// Set once per frame while compositing: the court and lines images the
+    /// window shows as layers, or nil while the scene pass draws them.
+    private var courtLayerImages: (court: CachedImage, lines: CachedImage)?
+
+    /// True when this appearance draws live art on the court floor.
+    private var drawsFloorArt: Bool {
+        switch appearancePreset {
+        case .pictureReveal, .livingCourt, .rallyPainting: return true
+        default: return appearancePreset.holiday.map(HolidayEffects.courtDecorAnimates) ?? false
+        }
+    }
+
+    private func drawCourt(ctx: CGContext) {
+        let scale = RenderCache.deviceScale(of: ctx)
+        let corners = courtCorners
+
+        if compositing {
+            // A window shows the court, the floor art and the lines as layers
+            // while the camera holds still; while it moves they are drawn here.
+            if courtLayerImages == nil {
+                let key = courtKey(scale: scale)
+                RenderProfiler.measure(.court) { drawCourtSurface(ctx, corners: corners, key: key) }
+                drawFloorArt(ctx, corners: corners, scale: scale)
+                RenderProfiler.measure(.courtLines) { drawCourtLines(ctx, corners: corners) }
+            }
+        } else {
+            let images = courtImages(scale: scale)
+            RenderProfiler.measure(.court) {
+                if let images {
+                    RenderCache.draw(images.court, in: ctx)
+                } else {
+                    drawCourtSurface(ctx, corners: corners, key: courtKey(scale: scale))
                 }
             }
-            ctx.restoreGState()
-        }
-
-        RenderProfiler.measure(.courtLines) {
-            if let cached = courtLinesSlot.image(for: key, settle: true, make: {
-                RenderCache.render(region(corners, margin: glowBlur * 2.5 + 4), scale: scale) {
-                    self.drawCourtLines($0, corners: corners)
+            drawFloorArt(ctx, corners: corners, scale: scale)
+            RenderProfiler.measure(.courtLines) {
+                if let images {
+                    RenderCache.draw(images.lines, in: ctx)
+                } else {
+                    drawCourtLines(ctx, corners: corners)
                 }
-            }) {
-                RenderCache.draw(cached, in: ctx)
-            } else {
-                drawCourtLines(ctx, corners: corners)
             }
         }
 
@@ -1292,6 +1349,29 @@ class PickleballScreensaverView: ScreenSaverView {
             }
         }
     }
+
+    /// Live floor art, clipped to the court like the grain beneath it.
+    private func drawFloorArt(_ ctx: CGContext, corners: [CGPoint], scale: CGFloat) {
+        guard drawsFloorArt else { return }
+        RenderProfiler.measure(.floorArt) {
+            ctx.saveGState()
+            ctx.addPath(Self.closedPath(corners))
+            ctx.clip()
+            if appearancePreset == .pictureReveal {
+                reveal.draw(ctx, corners: corners, scale: scale)
+            } else {
+                art.drawFloor(ctx, preset: appearancePreset, theme: theme, project: proj,
+                              courtCorners: corners)
+                if let h = appearancePreset.holiday, HolidayEffects.courtDecorAnimates(h) {
+                    holiday.drawCourtDecor(ctx, holiday: h, project: proj, live: true)
+                }
+            }
+            ctx.restoreGState()
+        }
+    }
+
+    /// The region the floor layer covers: the court's bounding box.
+    private var floorRegion: CGRect { region(courtCorners, margin: 1).integral }
 
     /// Drop shadow, surface, service boxes, grain and static floor texture.
     private func drawCourtSurface(_ ctx: CGContext, corners: [CGPoint], key: CourtKey) {
@@ -2529,23 +2609,35 @@ class PickleballScreensaverView: ScreenSaverView {
     // MARK: - Layers
     //
     // In the saver (any view in a window) the frame is split across Core
-    // Animation layers so the GPU does the compositing:
-    //   base     — cached static background (contents image)
+    // Animation layers so the GPU does the compositing. Back to front:
+    //   base     — cached static background, Halloween moon included
+    //   sprites  — Valentine's bokeh (opacity twinkles)
     //   sky      — drawn per frame, hidden when there's nothing to animate
+    //   sprites  — Halloween's fog (slides with the fog line)
+    //   court    — cached court surface and drop shadow
+    //   floor    — live floor art, drawn per frame over the court's box only
+    //   lines    — cached court lines
     //   scene    — drawn per frame at the adaptive render scale
     //   overlays — one layer per cached card/score/clock image, updated only
     //              when its image changes; fades are layer opacity
-    // Text and cards always render at the full backing scale.
+    // Image layers change contents only when their image does. While the
+    // camera moves the court, floor and lines layers hide and the scene pass
+    // draws them. Text, cards, court and sprites render at the backing scale.
 
     private(set) var layerMode = false
     private var renderRoot: CALayer?
     private let baseLayer = CALayer()
     private let skyLayer = CALayer()
     private let sceneLayer = CALayer()
-    private var overlayLayers: [String: CALayer] = [:]
+    private let floorLayer = CALayer()
+    /// Image layers by id: overlays, sky sprites, court and lines.
+    private var imageLayers: [String: CALayer] = [:]
     private var layerImages: [String: CGImage] = [:]
     private let skyPainter = LayerPainter()
     private let scenePainter = LayerPainter()
+    private let floorPainter = LayerPainter()
+    /// Stacking of the court's image layers around the floor layer.
+    private static let courtZ: CGFloat = -6, floorZ: CGFloat = -5, linesZ: CGFloat = -4
     private var governor = FrameGovernor()
     private var renderSettings = RenderSettings.load()
     private var pendingDrawNs: UInt64 = 0
@@ -2587,18 +2679,23 @@ class PickleballScreensaverView: ScreenSaverView {
         baseLayer.disableImplicitAnimations()
         baseLayer.contentsGravity = .resize
         baseLayer.isOpaque = true   // every theme's background covers it: no blending under it
-        baseLayer.zPosition = -3
-        skyLayer.zPosition = -2
+        baseLayer.zPosition = -10
+        skyLayer.zPosition = -8
+        floorLayer.zPosition = Self.floorZ
         sceneLayer.zPosition = -1
-        skyPainter.paint = { [weak self] ctx in self?.paintLayer(ctx, sky: true) }
-        scenePainter.paint = { [weak self] ctx in self?.paintLayer(ctx, sky: false) }
+        skyPainter.paint = { [weak self] ctx in self?.paintLayer(ctx, pass: .sky) }
+        scenePainter.paint = { [weak self] ctx in self?.paintLayer(ctx, pass: .scene) }
+        floorPainter.paint = { [weak self] ctx in self?.paintLayer(ctx, pass: .floor) }
         skyLayer.delegate = skyPainter
         sceneLayer.delegate = scenePainter
-        for l in [skyLayer, sceneLayer] {
+        floorLayer.delegate = floorPainter
+        floorLayer.disableImplicitAnimations()
+        floorLayer.isHidden = true
+        for l in [skyLayer, sceneLayer, floorLayer] {
             l.isOpaque = false
             l.magnificationFilter = .linear
         }
-        for l in [baseLayer, skyLayer, sceneLayer] { root.addSublayer(l) }
+        for l in [baseLayer, skyLayer, floorLayer, sceneLayer] { root.addSublayer(l) }
         renderRoot = root
         layerMode = true
         governor.pinnedFull = renderSettings.fullResolution
@@ -2620,15 +2717,23 @@ class PickleballScreensaverView: ScreenSaverView {
     /// Sets the sky and scene layers to the governor's current resolution.
     private func applyRenderScale() {
         let scale = sceneScale
-        for l in [skyLayer, sceneLayer] where l.contentsScale != scale {
+        for l in [skyLayer, sceneLayer, floorLayer] where l.contentsScale != scale {
             l.contentsScale = scale
             l.setNeedsDisplay()
         }
     }
 
-    private func paintLayer(_ ctx: CGContext, sky: Bool) {
+    private enum LayerPass { case sky, floor, scene }
+
+    private func paintLayer(_ ctx: CGContext, pass: LayerPass) {
         let start = DispatchTime.now().uptimeNanoseconds
-        if sky { drawSkyPass(ctx) } else { drawScenePass(ctx) }
+        switch pass {
+        case .sky: drawSkyPass(ctx)
+        case .scene: drawScenePass(ctx)
+        case .floor:
+            // The floor layer's bounds are the court's box in view coordinates.
+            drawFloorArt(ctx, corners: courtCorners, scale: RenderCache.deviceScale(of: ctx))
+        }
         pendingDrawNs &+= DispatchTime.now().uptimeNanoseconds &- start
     }
 
@@ -2657,30 +2762,55 @@ class PickleballScreensaverView: ScreenSaverView {
         sceneLayer.setNeedsDisplay()
 
         var shown = Set<String>()
-        for item in overlayItems(scale: scale) {
-            shown.insert(item.id)
+        func show(_ id: String, _ image: CachedImage, frame: CGRect? = nil, opacity: CGFloat = 1, z: CGFloat) {
+            shown.insert(id)
             let l: CALayer
-            if let existing = overlayLayers[item.id] {
+            if let existing = imageLayers[id] {
                 l = existing
             } else {
                 l = CALayer()
                 l.disableImplicitAnimations()
                 l.contentsGravity = .resize
-                l.zPosition = Self.overlayOrder[item.id] ?? 10
+                l.zPosition = z
                 root.addSublayer(l)
-                overlayLayers[item.id] = l
+                imageLayers[id] = l
             }
-            if layerImages[item.id] !== item.image.image {
-                l.contents = item.image.image
-                l.contentsScale = item.image.scale
-                l.frame = item.image.rect
-                layerImages[item.id] = item.image.image
+            if layerImages[id] !== image.image {
+                l.contents = image.image
+                l.contentsScale = image.scale
+                layerImages[id] = image.image
             }
-            let opacity = Float(item.alpha)
-            if l.opacity != opacity { l.opacity = opacity }
+            let rect = frame ?? image.rect
+            if l.frame != rect { l.frame = rect }
+            let alpha = Float(opacity)
+            if l.opacity != alpha { l.opacity = alpha }
             if l.isHidden { l.isHidden = false }
         }
-        for (id, l) in overlayLayers where !shown.contains(id) && !l.isHidden {
+
+        // The court, its lines and the sky sprites, at the backing scale
+        for sprite in prepareComposite(scale: scale) {
+            show(sprite.id, sprite.image, frame: sprite.frame, opacity: sprite.opacity, z: sprite.band.zPosition)
+        }
+        if let court = courtLayerImages {
+            show("court", court.court, z: Self.courtZ)
+            show("lines", court.lines, z: Self.linesZ)
+        }
+        if courtLayerImages != nil && drawsFloorArt {
+            let area = floorRegion
+            if floorLayer.bounds != area {
+                floorLayer.bounds = area   // drawn in view coordinates
+                floorLayer.position = CGPoint(x: area.midX, y: area.midY)
+            }
+            if floorLayer.isHidden { floorLayer.isHidden = false }
+            floorLayer.setNeedsDisplay()
+        } else if !floorLayer.isHidden {
+            floorLayer.isHidden = true
+        }
+
+        for item in overlayItems(scale: scale) {
+            show(item.id, item.image, opacity: item.alpha, z: Self.overlayOrder[item.id] ?? 10)
+        }
+        for (id, l) in imageLayers where !shown.contains(id) && !l.isHidden {
             l.isHidden = true
         }
         CATransaction.commit()

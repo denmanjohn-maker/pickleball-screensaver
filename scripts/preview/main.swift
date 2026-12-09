@@ -42,15 +42,17 @@
 //                  frame (sky + scene + overlay keys); "comp" is the background and
 //                  overlay blits, which a window leaves to Core Animation.
 //   --bench-all    the same for every appearance (Holiday Auto excluded), one row each
-//   --bench-layers draw like the window path: sky and scene each into their own cleared
-//                  bitmap, the sky skipped while its layer would be hidden, nothing composited
+//   --bench-layers draw like the window path: sky, floor art and scene each into their own
+//                  cleared bitmap, the sky and floor skipped while their layers would be
+//                  hidden, nothing composited (background, court, lines, sprites, overlays)
 //   --bench-spans  also print the mean milliseconds of each timed region of the frame
 //   --bench-warmup=SECONDS  run the simulation (no drawing) this long before timing,
 //                  e.g. 120 to bench a long Rally Painting game
 //   --ghosts       keep the ambient wallpaper ghosts in a seeded run (random spawns)
 //   --bench-fills  time one full-bitmap translucent fill several ways (color spaces,
 //                  stretched, unscaled, offset and tiled images; RGBA and BGRA bitmaps)
-//                  to show which CoreGraphics paths are fast, then exit
+//                  and many small shapes as one path or one path each, to show which
+//                  CoreGraphics paths are fast, then exit
 //   --render-scale=N  bench only: draw into a bitmap N times the view size (0.25–4),
 //                  e.g. 2 for a Retina backing store or 0.5 for a reduced-resolution pass
 import AppKit
@@ -327,6 +329,50 @@ if args.contains("--bench-fills") {
         ]
         print("fills \(width)x\(height) \(name) ms: " + results.joined(separator: ", "))
     }
+    // Many small disjoint shapes: one path holding all of them (one draw call,
+    // but its bounding box spans much of the screen) against one path each.
+    // Shaped like the rain streaks and a big Fourth of July burst.
+    let ctx = bitmap(width, height, rgba)
+    let h = CGFloat(height), w = CGFloat(width)
+    let rain: [(CGPoint, CGPoint)] = (0..<22).map { i in
+        let x = CGFloat(i * 73 % 101) / 101 * w, y = h * (0.40 + 0.55 * CGFloat(i * 37 % 89) / 89)
+        return (CGPoint(x: x, y: y), CGPoint(x: x - 7, y: y - h * 0.045))
+    }
+    let center = CGPoint(x: w * 0.66, y: h * 0.78), radius = h * 0.24
+    let sparks: [(CGPoint, CGPoint)] = (0..<40).map { s in
+        let a = CGFloat(s) / 40 * .pi * 2
+        return (CGPoint(x: center.x + cos(a) * radius * 0.72, y: center.y + sin(a) * radius * 0.72),
+                CGPoint(x: center.x + cos(a) * radius, y: center.y + sin(a) * radius))
+    }
+    let tipR = h * 0.005
+    func strokeSegments(_ segments: [(CGPoint, CGPoint)], width lw: CGFloat, together: Bool) {
+        ctx.setStrokeColor(srgb)
+        ctx.setLineWidth(lw)
+        ctx.setLineCap(.round)
+        for (a, b) in segments {
+            ctx.move(to: a)
+            ctx.addLine(to: b)
+            if !together { ctx.strokePath() }
+        }
+        if together { ctx.strokePath() }
+    }
+    func fillTips(together: Bool) {
+        ctx.setFillColor(srgb)
+        for (_, tip) in sparks {
+            ctx.addEllipse(in: CGRect(x: tip.x - tipR, y: tip.y - tipR, width: tipR * 2, height: tipR * 2))
+            if !together { ctx.fillPath() }
+        }
+        if together { ctx.fillPath() }
+    }
+    let paths = [
+        time("rain-one-path") { strokeSegments(rain, width: max(1, h / 1000), together: true) },
+        time("rain-each") { strokeSegments(rain, width: max(1, h / 1000), together: false) },
+        time("sparks-one-path") { strokeSegments(sparks, width: h * 0.0045, together: true) },
+        time("sparks-each") { strokeSegments(sparks, width: h * 0.0045, together: false) },
+        time("tips-one-path") { fillTips(together: true) },
+        time("tips-each") { fillTips(together: false) },
+    ]
+    print("paths \(width)x\(height) rgba ms: " + paths.joined(separator: ", "))
     exit(0)
 }
 
@@ -346,8 +392,9 @@ if bench {
         return ctx
     }
     let ctx = bitmap()
-    // The window path's sky and scene layers: separate transparent backing stores.
-    let layerContexts: (sky: CGContext, scene: CGContext)? = benchLayers ? (bitmap(), bitmap()) : nil
+    // The window path's sky, floor and scene layers: separate transparent backing stores.
+    let layerContexts: (sky: CGContext, scene: CGContext, floor: CGContext)? =
+        benchLayers ? (bitmap(), bitmap(), bitmap()) : nil
     func ms(_ ns: UInt64) -> Double { Double(ns) / 1_000_000 }
     func stats(_ values: [Double]) -> (mean: Double, p95: Double, max: Double) {
         let sorted = values.sorted()
@@ -415,7 +462,8 @@ if bench {
             view.step(now: clock, dt: 1 / CGFloat(fps))
             let t1 = DispatchTime.now().uptimeNanoseconds
             if let layerContexts {
-                view.drawLayerPasses(sky: layerContexts.sky, scene: layerContexts.scene)
+                view.drawLayerPasses(sky: layerContexts.sky, scene: layerContexts.scene,
+                                     floor: layerContexts.floor)
             } else {
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
                 view.draw(view.bounds)
