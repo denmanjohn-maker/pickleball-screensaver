@@ -82,6 +82,8 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
 - `--bench-warmup=SECONDS` — simulate (no drawing) before timing, e.g. 120 for a long
   Rally Painting game; `--ghosts` keeps the ambient ghosts in a seeded run
 - `--render-scale=N` — bench only: draw into a bitmap N× the view size (0.25–4)
+- `--bench-fills` — time one full-screen translucent fill and image blit several ways
+  (color spaces; stretched, unscaled, half-pixel and tiled images; RGBA and BGRA bitmaps)
 
 Seeded previews disable ambient ghosts and use a fixed date, UTC time zone,
 Gregorian calendar, and `en_US_POSIX` locale for the clock and daily drill,
