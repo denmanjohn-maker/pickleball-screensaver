@@ -1113,7 +1113,7 @@ class PickleballScreensaverView: ScreenSaverView {
                                                          color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.22),
                                                          scale: max(0.05, scale / 4))
                     else { return nil }
-                    if self.layerMode { return small }
+                    if self.compositing { return small }
                     // One context (previews, tests, the bench) has no compositor:
                     // stretch it once here, so each frame is an unscaled blit.
                     return RenderCache.render(small.rect, scale: scale) { ctx in
