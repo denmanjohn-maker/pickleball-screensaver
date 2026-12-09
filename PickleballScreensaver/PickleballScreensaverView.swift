@@ -98,6 +98,22 @@ class PickleballScreensaverView: ScreenSaverView {
         atmosphereDirty = true
     }
 
+    /// Harness only: show the weather and tournament cards with fixed sample
+    /// data for `metro`, with dates counted from `date`. Nothing is fetched.
+    func setPreviewWidgets(metro: TournamentMetro, date: Date) {
+        var weather = WeatherSettings()
+        weather.enabled = true
+        weather.locationName = metro.name
+        weather.latitude = metro.latitude
+        weather.longitude = metro.longitude
+        weatherProvider = WeatherProvider(settings: weather, fixedSnapshot: .previewSample)
+        var tournaments = TournamentSettings()
+        tournaments.enabled = true
+        tournamentProvider = TournamentProvider(settings: tournaments, weatherSettings: weather,
+                                                fixedSnapshot: .previewSample(metro: metro, from: date))
+        atmosphereDirty = true
+    }
+
     // Every drawing color comes from the active appearance's palette.
     private var theme: Theme = .classic
 

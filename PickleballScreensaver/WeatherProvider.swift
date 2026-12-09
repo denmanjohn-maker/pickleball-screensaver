@@ -179,6 +179,42 @@ struct WeatherSnapshot {
     }
 }
 
+extension WeatherSnapshot {
+    /// A fixed, pleasant forecast for the preview harness and the download
+    /// page's screenshots, which never touch the network. The time-of-day
+    /// fields stay nil so the sample doesn't change the court's atmosphere.
+    static let previewSample = WeatherSnapshot(
+        temperature: 72, apparentTemperature: 71, weatherCode: 0, windSpeed: 6,
+        todayMax: 76, todayMin: 58, todayPrecipProb: 5, todayWindMax: 9,
+        sunrise: "7:24 AM", sunset: "7:02 PM",
+        tomorrowMax: 78, tomorrowMin: 60, tomorrowPrecipProb: 10)
+
+    private init(temperature: Double, apparentTemperature: Double, weatherCode: Int, windSpeed: Double,
+                 todayMax: Double, todayMin: Double, todayPrecipProb: Int, todayWindMax: Double,
+                 sunrise: String, sunset: String,
+                 tomorrowMax: Double, tomorrowMin: Double, tomorrowPrecipProb: Int) {
+        self.temperature = temperature
+        self.apparentTemperature = apparentTemperature
+        self.weatherCode = weatherCode
+        self.windSpeed = windSpeed
+        self.todayMax = todayMax
+        self.todayMin = todayMin
+        self.todayPrecipProb = todayPrecipProb
+        self.todayWindMax = todayWindMax
+        self.sunrise = sunrise
+        self.sunset = sunset
+        self.localMinute = nil
+        self.sunriseMinute = nil
+        self.sunsetMinute = nil
+        self.isDay = nil
+        self.timeZoneIdentifier = nil
+        self.tomorrowMax = tomorrowMax
+        self.tomorrowMin = tomorrowMin
+        self.tomorrowPrecipProb = tomorrowPrecipProb
+        self.isFahrenheit = true
+    }
+}
+
 // Open-Meteo JSON — property names mirror the API's snake_case fields
 private struct OpenMeteoResponse: Decodable {
     struct Current: Decodable {
@@ -217,6 +253,13 @@ final class WeatherProvider {
 
     init(settings: WeatherSettings) {
         self.settings = settings
+    }
+
+    /// A provider that never fetches and always shows `snapshot` (preview harness).
+    init(settings: WeatherSettings, fixedSnapshot: WeatherSnapshot) {
+        self.settings = settings
+        self.snapshot = fixedSnapshot
+        self.nextFetch = .infinity
     }
 
     func updateIfNeeded() {
