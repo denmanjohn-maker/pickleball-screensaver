@@ -45,13 +45,48 @@ jobs:
               PickleballScreensaver/*.swift scripts/preview/main.swift -o "$2"
           }
           build "-O -whole-module-optimization" "$RUNNER_TEMP/bench-opt"
-          build "-Onone" "$RUNNER_TEMP/bench-debug"
-          echo "== unoptimized build (how releases through 2.3 were compiled) =="
-          "$RUNNER_TEMP/bench-debug" "$RUNNER_TEMP/bench" 2 90 --seed=42 --size=3840x2160 --bench
-          echo "== optimized build, steady play =="
-          "$RUNNER_TEMP/bench-opt" "$RUNNER_TEMP/bench" 2 90 --seed=42 --size=3840x2160 --bench-all
-          echo "== optimized build, through a turntable spin =="
-          "$RUNNER_TEMP/bench-opt" "$RUNNER_TEMP/bench" 4 59 --seed=42 --size=3840x2160 --motion=standard --bench-all
+          bench() { "$RUNNER_TEMP/bench-opt" "$RUNNER_TEMP/bench" "$@" --seed=42 --size=3840x2160; }
+          echo "== steady play, one context (window = sky + scene + overlay keys; comp = blits a window composites) =="
+          bench 2 90 --bench-all --bench-spans
+          echo "== steady play, drawn the way the window path draws (separate cleared sky and scene layers) =="
+          bench 2 90 --bench-all --bench-layers
+          echo "== through a turntable spin =="
+          bench 4 59 --motion=standard --bench-all --bench-spans
+          echo "== lob zooms =="
+          bench 4 90 --force-lob --bench-all --bench-spans
+          echo "== weather: rain, fog, snow, storm (classic) =="
+          for code in 61 45 71 95; do bench 2 90 --appearance=classic --weather=$code --bench --bench-spans; done
+          echo "== ambient ghosts after 30 s (classic, layer passes) =="
+          bench 4 90 --appearance=classic --ghosts --bench-warmup=30 --bench --bench-layers --bench-spans
+          echo "== a long Rally Painting game (after 120 s of play) =="
+          bench 2 90 --appearance=rally-painting --bench-warmup=120 --bench --bench-spans
+      - name: Compare appearance frames with the base branch (informational)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          build() {
+            (cd "$1" && swiftc -O -whole-module-optimization -sdk "$(xcrun --show-sdk-path)" \
+              -target "$(uname -m)-apple-macos14.0" -framework Cocoa -framework ScreenSaver \
+              PickleballScreensaver/*.swift scripts/preview/main.swift -o "$2")
+          }
+          git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+          git worktree add --detach "$RUNNER_TEMP/base" FETCH_HEAD
+          build "$RUNNER_TEMP/base" "$RUNNER_TEMP/preview-base"
+          build "$PWD" "$RUNNER_TEMP/preview-head"
+          frames="$RUNNER_TEMP/appearance-frames"
+          (cd "$RUNNER_TEMP/base" && "$GITHUB_WORKSPACE/scripts/preview/appearance-frames.sh" \
+            "$RUNNER_TEMP/preview-base" "$frames/before")
+          scripts/preview/appearance-frames.sh "$RUNNER_TEMP/preview-head" "$frames/after"
+          swiftc -O -sdk "$(xcrun --show-sdk-path)" scripts/preview/imagediff.swift -o "$RUNNER_TEMP/imagediff"
+          "$RUNNER_TEMP/imagediff" "$frames/before" "$frames/after" | tee "$frames/diff.txt"
+      - name: Upload appearance frames
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: appearance-frames
+          path: ${{ runner.temp }}/appearance-frames
+          if-no-files-found: ignore
       - name: Build universal screensaver
         run: make
       - name: Build the installer with the Pickleball Photos helper

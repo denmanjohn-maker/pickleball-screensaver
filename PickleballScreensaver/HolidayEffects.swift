@@ -341,12 +341,14 @@ final class HolidayEffects {
             let moon = pt(0.84, 0.80), mr = h * 0.085
             let scale = RenderCache.deviceScale(of: ctx)
             let moonArea = CGRect(x: moon.x - mr * 3.2, y: moon.y - mr * 3.2, width: mr * 6.4, height: mr * 6.4)
-            if let sprite = moonSlot.image(for: MoonKey(area: moonArea, scale: scale), make: {
-                RenderCache.render(moonArea, scale: scale) { self.drawMoon($0, center: moon, radius: mr) }
-            }) {
-                RenderCache.draw(sprite, in: ctx)
-            } else {
-                drawMoon(ctx, center: moon, radius: mr)
+            RenderProfiler.measure(.holidayMoon) {
+                if let sprite = moonSlot.image(for: MoonKey(area: moonArea, scale: scale), make: {
+                    RenderCache.render(moonArea, scale: scale) { self.drawMoon($0, center: moon, radius: mr) }
+                }) {
+                    RenderCache.draw(sprite, in: ctx)
+                } else {
+                    drawMoon(ctx, center: moon, radius: mr)
+                }
             }
             for p in sky { drawBat(ctx, center: pt(p.x, p.y + sin(time * 2 + p.phase) * 0.01),
                                    size: p.size * h, flap: sin(time * 11 + p.phase), facingRight: p.vx > 0) }
@@ -355,14 +357,16 @@ final class HolidayEffects {
             // and 64 steps of at most 0.0025 alpha match its 8-bit output.
             let fogTop = h * (0.28 + 0.02 * sin(time * 0.5))
             let bands = 64
-            ctx.setShouldAntialias(false)   // shared band edges, no seams
-            for i in 0..<bands {
-                let y0 = fogTop * CGFloat(i) / CGFloat(bands), y1 = fogTop * CGFloat(i + 1) / CGFloat(bands)
-                let fade = 1 - (CGFloat(i) + 0.5) / CGFloat(bands)
-                ctx.setFillColor(rgb(0.40, 1, 0.45, 0.16 * fade))
-                ctx.fill(CGRect(x: bounds.minX, y: bounds.minY + y0, width: w, height: y1 - y0))
+            RenderProfiler.measure(.holidayFog) {
+                ctx.setShouldAntialias(false)   // shared band edges, no seams
+                for i in 0..<bands {
+                    let y0 = fogTop * CGFloat(i) / CGFloat(bands), y1 = fogTop * CGFloat(i + 1) / CGFloat(bands)
+                    let fade = 1 - (CGFloat(i) + 0.5) / CGFloat(bands)
+                    ctx.setFillColor(rgb(0.40, 1, 0.45, 0.16 * fade))
+                    ctx.fill(CGRect(x: bounds.minX, y: bounds.minY + y0, width: w, height: y1 - y0))
+                }
+                ctx.setShouldAntialias(true)
             }
-            ctx.setShouldAntialias(true)
         case .christmas:
             drawStars(ctx, count: 30, pt: pt, scale: h)
             for p in sky {
