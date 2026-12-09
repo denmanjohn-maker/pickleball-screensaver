@@ -405,7 +405,10 @@ if bench {
         ? AppearancePreset.allCases.filter { $0 != .holidayAuto } : [nil]
     let warmupSteps = Int((benchWarmup * Double(fps)).rounded())
     let warmupNote = benchWarmup > 0 ? " after \(benchWarmup) s of play" : ""
-    let modeNote = benchLayers ? ", layer passes" : ", one context"
+    // Reduce motion freezes the sky and removes the ambient ghosts, so say
+    // when the machine running the bench has it on.
+    let modeNote = (benchLayers ? ", layer passes" : ", one context")
+        + (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? ", Reduce motion on" : "")
     print("bench \(width)x\(height) @\(renderScale)x (\(pxW)x\(pxH) px), \(frames - 1) frames from clock \(startClock + benchWarmup)\(warmupNote)\(modeNote)")
     func pad(_ text: String, _ n: Int) -> String {
         text.count >= n ? text : text + String(repeating: " ", count: n - text.count)

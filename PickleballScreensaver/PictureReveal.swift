@@ -45,6 +45,10 @@ final class PictureReveal {
     private var outgoing: (image: CIImage, id: Int, remaining: CGFloat)?
 
     private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
+    /// The corners of the last draw, and whether they had just changed then:
+    /// two changes in a row mean the camera is moving (spin, lob zoom).
+    private var lastCorners: [CGPoint]?
+    private var cornersChanged = false
     private var revealedCache: (key: CacheKey, image: CGImage, rect: CGRect)?
     private var fullCache: [Int: (key: CacheKey, image: CGImage, rect: CGRect)] = [:]
 
@@ -94,6 +98,8 @@ final class PictureReveal {
         sincePublish = 0
         revealedCache = nil
         fullCache.removeAll()
+        lastCorners = nil
+        cornersChanged = false
     }
 
     /// Drops every image associated with the current source. Used when the
@@ -161,11 +167,24 @@ final class PictureReveal {
 
     /// Draws the uncovered picture on the court. `corners` are the projected
     /// court corners in view points: near-left, near-right, far-right, far-left.
-    func draw(_ ctx: CGContext, corners: [CGPoint], scale: CGFloat) {
+    func draw(_ ctx: CGContext, corners: [CGPoint], scale deviceScale: CGFloat) {
         guard corners.count == 4 else { return }
-        if let fade = outgoing,
-           let full = warped(fade.image, id: fade.id, maskRevision: -1, corners: corners, scale: scale, masked: false) {
-            drawWarped(ctx, full, alpha: smoothstep(fade.remaining / Self.crossFadeDuration))
+        // While the camera moves every frame is a new warp (a Core Image render
+        // and a read back). Render those at half resolution, a quarter of the
+        // pixels: in motion the softer picture doesn't show. Once the camera
+        // holds still the warp is redrawn at full resolution and cached.
+        let changed = lastCorners != nil && lastCorners != corners
+        let moving = changed && cornersChanged
+        lastCorners = corners
+        cornersChanged = changed
+        let scale = moving ? deviceScale / 2 : deviceScale
+        if let fade = outgoing {
+            let alpha = smoothstep(fade.remaining / Self.crossFadeDuration)
+            if alpha >= 1.0 / 255,
+               let full = warped(fade.image, id: fade.id, maskRevision: -1, corners: corners, scale: scale,
+                                 masked: false) {
+                drawWarped(ctx, full, alpha: alpha)
+            }
         }
         guard let photoCI else { return }
         if hasRevealed,
