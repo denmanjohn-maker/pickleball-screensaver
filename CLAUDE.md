@@ -144,8 +144,10 @@ clock, scanlines). In a window the view composites them as Core Animation layers
 their cache key does, moved and faded by the compositor; only the sky, scene and
 (for live floor art) floor layers redraw each frame. The floor layer covers the
 court's box, its `bounds` origin set so it draws in view coordinates. While the
-camera moves (`ImageSlot.settle` returns nil) the court, floor and line layers hide
-and the scene pass draws them. The preview harness and tests have no window and
+camera moves (`ImageSlot.settle` returns nil) the court and line layers hide: the
+floor layer draws the court surface (and any floor art), the scene pass strokes the
+lines, and the court's drop shadow and the glow themes' line glow become reduced-
+resolution `CompositeSprite`s the compositor stretches (`courtMotionSprites`). The preview harness and tests have no window and
 draw all passes into one context in `draw(_:)`, through the same caches, sprites
 included; `--bench-layers` times the window's split. `RenderCache.swift` holds the offscreen
 bitmap helpers, `ImageSlot` (one cached image per key; `settle` draws directly

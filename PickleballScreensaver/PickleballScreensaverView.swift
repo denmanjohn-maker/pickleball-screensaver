@@ -785,12 +785,67 @@ class PickleballScreensaverView: ScreenSaverView {
     private var benchCompositing = false
 
     /// The images and placements of every layer that only moves or fades:
-    /// the court and its lines (`courtLayerImages`) and the sky sprites.
+    /// the court and its lines (`courtLayerImages`), the sky sprites, and while
+    /// the camera moves the court's shadow and line glow.
     /// Call once per frame, before the passes draw.
     private func prepareComposite(scale: CGFloat) -> [CompositeSprite] {
         courtLayerImages = courtImages(scale: scale)
-        guard drawsHolidaySky, let h = appearancePreset.holiday else { return [] }
-        return holiday.skySprites(holiday: h, bounds: bounds, scale: scale)
+        var sprites = [CompositeSprite]()
+        if drawsHolidaySky, let h = appearancePreset.holiday {
+            sprites += holiday.skySprites(holiday: h, bounds: bounds, scale: scale)
+        }
+        lineGlowComposited = false
+        if courtLayerImages == nil { sprites += courtMotionSprites(scale: scale) }
+        return sprites
+    }
+
+    /// True while the camera moves and the court lines' glow is a sprite, so
+    /// the scene pass strokes the lines without it.
+    private var lineGlowComposited = false
+
+    /// While the camera moves the court is drawn every frame, and its drop
+    /// shadow and the glow themes' line glow are soft blurs over the court's
+    /// whole box. Drawn by the CPU they would be stretched up from a reduced
+    /// resolution every frame (12-15 ms each at 4K); as sprites the
+    /// compositor stretches them. The court surface and floor art go to the
+    /// floor layer between them, so the stacking matches the still court.
+    private func courtMotionSprites(scale: CGFloat) -> [CompositeSprite] {
+        let corners = courtCorners
+        var sprites = [CompositeSprite]()
+        if let shadow = RenderProfiler.measure(.courtShadow, {
+            courtShadowImage(key: courtKey(scale: scale), quad: Self.closedPath(corners), draft: true)
+        }) {
+            sprites.append(CompositeSprite(id: "court-shadow", image: shadow, frame: shadow.rect,
+                                           opacity: 1, band: .underCourt))
+        }
+        if theme.glowStrength > 0, let glow = RenderProfiler.measure(.courtLines, {
+            RenderCache.glow(region(corners, margin: glowBlur * 2.5 + 4), blur: glowBlur,
+                             color: theme.courtLine, scale: max(0.05, scale / 4)) {
+                self.strokeCourtLines($0, corners: corners)
+            }
+        }) {
+            lineGlowComposited = true
+            sprites.append(CompositeSprite(id: "line-glow", image: glow, frame: glow.rect,
+                                           opacity: 1, band: .underLines))
+        }
+        return sprites
+    }
+
+    /// True while a window shows the floor layer: for live floor art, and for
+    /// the court surface itself while the camera moves.
+    private var showsFloorLayer: Bool { courtLayerImages == nil || drawsFloorArt }
+
+    /// The floor layer: the court surface while the camera moves (its shadow
+    /// is a sprite), then the live floor art.
+    private func drawFloorLayer(_ ctx: CGContext) {
+        let corners = courtCorners
+        let scale = RenderCache.deviceScale(of: ctx)
+        if courtLayerImages == nil {
+            RenderProfiler.measure(.court) {
+                drawCourtSurface(ctx, corners: corners, key: courtKey(scale: scale), shadow: false)
+            }
+        }
+        drawFloorArt(ctx, corners: corners, scale: scale)
     }
 
     /// Benchmark only: draws one frame the way the window path does. The sky,
@@ -825,12 +880,12 @@ class PickleballScreensaverView: ScreenSaverView {
         mark = DispatchTime.now().uptimeNanoseconds
         if !skyIsEmpty { paint(sky, clear: bounds) { drawSkyPass($0) } }
         lap(1)
-        if courtLayerImages != nil && drawsFloorArt {
+        if showsFloorLayer {
             let area = floorRegion
             paint(floor, clear: area) { ctx in
                 ctx.saveGState()
                 ctx.clip(to: area)
-                drawFloorArt(ctx, corners: courtCorners, scale: scale)
+                drawFloorLayer(ctx)
                 ctx.restoreGState()
             }
         }
@@ -1316,12 +1371,13 @@ class PickleballScreensaverView: ScreenSaverView {
 
         if compositing {
             // A window shows the court, the floor art and the lines as layers
-            // while the camera holds still; while it moves they are drawn here.
+            // while the camera holds still. While it moves, the surface and
+            // floor art are drawn in the floor layer, the shadow and line glow
+            // are sprites, and only the lines are drawn here.
             if courtLayerImages == nil {
-                let key = courtKey(scale: scale)
-                RenderProfiler.measure(.court) { drawCourtSurface(ctx, corners: corners, key: key) }
-                drawFloorArt(ctx, corners: corners, scale: scale)
-                RenderProfiler.measure(.courtLines) { drawCourtLines(ctx, corners: corners) }
+                RenderProfiler.measure(.courtLines) {
+                    drawCourtLines(ctx, corners: corners, glow: !lineGlowComposited)
+                }
             }
         } else {
             let images = courtImages(scale: scale)
@@ -1382,30 +1438,36 @@ class PickleballScreensaverView: ScreenSaverView {
     /// The region the floor layer covers: the court's bounding box.
     private var floorRegion: CGRect { region(courtCorners, margin: 1).integral }
 
-    /// Drop shadow, surface, service boxes, grain and static floor texture.
-    private func drawCourtSurface(_ ctx: CGContext, corners: [CGPoint], key: CourtKey) {
-        // Court surface floats on the wallpaper; a soft drop shadow lifts it.
-        // The shadow is a quarter-resolution sprite: a full-resolution blur
-        // this wide was the costliest operation in the frame.
+    /// The court's soft drop shadow. It is a quarter-resolution sprite: a
+    /// full-resolution blur this wide was the costliest operation in the frame.
+    /// While the camera moves it is made every frame, and at an eighth of
+    /// device scale (`draft`) it costs a fraction of the quarter-scale one; the
+    /// wide blur hides the difference in motion.
+    private func courtShadowImage(key: CourtKey, quad: CGPath, draft: Bool) -> CachedImage? {
         let shadowAlpha: CGFloat = appearancePreset == .inkPaper ? 0.18
             : appearancePreset == .sunFadedRecLeague ? 0.30 : 0.85
+        return courtShadowSlot.image(for: CourtShadowKey(court: key, draft: draft)) {
+            RenderCache.shadow(of: quad,
+                               offset: CGSize(width: bounds.height * 0.008, height: -bounds.height * 0.022),
+                               blur: bounds.height * 0.05,
+                               color: CGColor(red: 0, green: 0, blue: 0, alpha: shadowAlpha),
+                               scale: max(0.05, key.scale / (draft ? 8 : 4)))
+        }
+    }
+
+    /// Drop shadow (unless `shadow` is false), surface, service boxes, grain
+    /// and static floor texture.
+    private func drawCourtSurface(_ ctx: CGContext, corners: [CGPoint], key: CourtKey, shadow: Bool = true) {
+        // Court surface floats on the wallpaper; a soft drop shadow lifts it.
         let quad = Self.closedPath(corners)
-        // While the camera moves the court is drawn directly every frame, and so
-        // is this shadow: at an eighth of device scale it costs a fraction of the
-        // quarter-scale one, and the wide blur hides the difference in motion.
-        let draft = courtSlot.bypassed
-        RenderProfiler.measure(.courtShadow) {
-            if let shadow = courtShadowSlot.image(for: CourtShadowKey(court: key, draft: draft), make: {
-                RenderCache.shadow(of: quad,
-                                   offset: CGSize(width: bounds.height * 0.008, height: -bounds.height * 0.022),
-                                   blur: bounds.height * 0.05,
-                                   color: CGColor(red: 0, green: 0, blue: 0, alpha: shadowAlpha),
-                                   scale: max(0.05, key.scale / (draft ? 8 : 4)))
-            }) {
-                ctx.saveGState()
-                ctx.interpolationQuality = .medium
-                RenderCache.draw(shadow, in: ctx)
-                ctx.restoreGState()
+        if shadow {
+            RenderProfiler.measure(.courtShadow) {
+                if let image = courtShadowImage(key: key, quad: quad, draft: courtSlot.bypassed) {
+                    ctx.saveGState()
+                    ctx.interpolationQuality = .medium
+                    RenderCache.draw(image, in: ctx)
+                    ctx.restoreGState()
+                }
             }
         }
         fillQuad(ctx, corners[0], corners[1], corners[2], corners[3], color: theme.courtSurface)
@@ -1459,9 +1521,9 @@ class PickleballScreensaverView: ScreenSaverView {
 
     /// Court lines — under black light they glow, one blur pass for the whole
     /// group so the cost stays flat.
-    private func drawCourtLines(_ ctx: CGContext, corners: [CGPoint]) {
-        let kitchenNearZ = Court.kitchenNearZ, kitchenFarZ = Court.kitchenFarZ
-        if theme.glowStrength > 0 {
+    private func drawCourtLines(_ ctx: CGContext, corners: [CGPoint], glow: Bool = true) {
+        let glows = glow && theme.glowStrength > 0
+        if glows {
             ctx.saveGState()
             // A transparency layer covers the whole clip, and its shadow blurs
             // all of it: bound it to the lines and their glow. (Drawn directly
@@ -1470,6 +1532,16 @@ class PickleballScreensaverView: ScreenSaverView {
             ctx.setShadow(offset: .zero, blur: glowBlur, color: theme.courtLine)
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         }
+        strokeCourtLines(ctx, corners: corners)
+        if glows {
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        }
+    }
+
+    /// The court lines' strokes, without their glow.
+    private func strokeCourtLines(_ ctx: CGContext, corners: [CGPoint]) {
+        let kitchenNearZ = Court.kitchenNearZ, kitchenFarZ = Court.kitchenFarZ
         ctx.setStrokeColor(theme.courtLine)
         ctx.setLineWidth(2.5)
         strokeQuad(ctx, corners[0], corners[1], corners[2], corners[3])   // outer boundary
@@ -1482,10 +1554,6 @@ class PickleballScreensaverView: ScreenSaverView {
         ctx.setLineWidth(2.0)
         line(ctx, from: proj(0, 0, 0),            to: proj(0, kitchenNearZ, 0))
         line(ctx, from: proj(0, kitchenFarZ, 0),  to: proj(0, 1, 0))
-        if theme.glowStrength > 0 {
-            ctx.endTransparencyLayer()
-            ctx.restoreGState()
-        }
     }
 
     // MARK: - Net (vertical band at z = 0.5, seen at an angle from the corner camera)
@@ -2741,7 +2809,7 @@ class PickleballScreensaverView: ScreenSaverView {
         case .scene: drawScenePass(ctx)
         case .floor:
             // The floor layer's bounds are the court's box in view coordinates.
-            drawFloorArt(ctx, corners: courtCorners, scale: RenderCache.deviceScale(of: ctx))
+            drawFloorLayer(ctx)
         }
         pendingDrawNs &+= DispatchTime.now().uptimeNanoseconds &- start
     }
@@ -2804,7 +2872,7 @@ class PickleballScreensaverView: ScreenSaverView {
             show("court", court.court, z: Self.courtZ)
             show("lines", court.lines, z: Self.linesZ)
         }
-        if courtLayerImages != nil && drawsFloorArt {
+        if showsFloorLayer {
             let area = floorRegion
             if floorLayer.bounds != area {
                 floorLayer.bounds = area   // drawn in view coordinates
