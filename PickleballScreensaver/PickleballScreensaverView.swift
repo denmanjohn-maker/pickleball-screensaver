@@ -2341,7 +2341,11 @@ class PickleballScreensaverView: ScreenSaverView {
                           color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.60))
         }
         // The shadow applies to the composited layer, so the glow follows the
-        // letterforms rather than the gradient's bounding box.
+        // letterforms rather than the gradient's bounding box. A transparency
+        // layer covers the whole clip, and its shadow blurs all of it: bound it
+        // to the text and its glow, not the clock's wide bitmap (35 ms at 4K).
+        let reach = glowBlur * 2 + 2
+        ctx.clip(to: rect.insetBy(dx: -reach, dy: -reach))
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         ctx.clip(to: rect, mask: mask)
         ctx.drawLinearGradient(gradient, start: CGPoint(x: rect.minX, y: rect.midY),
