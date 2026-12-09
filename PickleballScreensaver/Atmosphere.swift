@@ -182,6 +182,9 @@ struct AtmosphereState: Equatable {
         context.restoreGState()
     }
 
+    // Each streak is stroked on its own: one path holding all 22 spans most of
+    // the screen, and CoreGraphics rasterizes a path over its whole bounding
+    // box, which cost about 1.6 ms a frame at 4K for a few hundred pixels.
     private func drawRain(_ context: CGContext, rect: CGRect, time: CGFloat) {
         context.saveGState()
         context.setStrokeColor(red: 0.70, green: 0.83, blue: 0.92, alpha: 0.10)
@@ -196,8 +199,8 @@ struct AtmosphereState: Equatable {
             let y = wrapped + rect.height * 0.40
             context.move(to: CGPoint(x: x, y: y))
             context.addLine(to: CGPoint(x: x - 7, y: y - rect.height * 0.045))
+            context.strokePath()
         }
-        context.strokePath()
         context.restoreGState()
     }
 

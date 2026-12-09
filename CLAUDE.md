@@ -75,16 +75,19 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
   builds every cache, so it is printed as `cold` and left out of mean / p95 / max.
   `window` is the CPU a window spends per frame (sky + scene + overlay keys); `comp`
   is the background and overlay blits, which a window leaves to Core Animation.
-- `--bench-layers` — draw the way the window path does: sky and scene into their own
-  cleared bitmaps (the sky skipped while its layer would be hidden), nothing composited
-- `--bench-spans` — also print the mean ms of each `RenderSpan` (fog, moon, court,
+- `--bench-layers` — draw the way the window path does: sky, floor art and scene into
+  their own cleared bitmaps (the sky and floor skipped while their layers would be
+  hidden); the background, court, lines, sky sprites and overlays are composited, so
+  only their cache keys are checked
+- `--bench-spans` — also print the mean ms of each `RenderSpan` (fog, weather, court,
   lines, paddles, net decor, …); spans nest, so they don't sum to the passes. Wrap new
   per-frame drawing in `RenderProfiler.measure(_:)` so it shows up here.
 - `--bench-warmup=SECONDS` — simulate (no drawing) before timing, e.g. 120 for a long
   Rally Painting game; `--ghosts` keeps the ambient ghosts in a seeded run
 - `--render-scale=N` — bench only: draw into a bitmap N× the view size (0.25–4)
 - `--bench-fills` — time one full-screen translucent fill and image blit several ways
-  (color spaces; stretched, unscaled, half-pixel and tiled images; RGBA and BGRA bitmaps)
+  (color spaces; stretched, unscaled, half-pixel and tiled images; RGBA and BGRA bitmaps),
+  and small disjoint shapes (rain streaks, firework sparks) as one path or one path each
 
 Seeded previews disable ambient ghosts and use a fixed date, UTC time zone,
 Gregorian calendar, and `en_US_POSIX` locale for the clock and daily drill,
@@ -132,10 +135,15 @@ live floor bounces without parsing logs.
 static background plus a sky pass (holiday sky, weather, ghosts), a scene pass
 (court, net, ball, paddles, effects) and an overlay pass (rail cards, scoreboard,
 clock, scanlines). In a window the view composites them as Core Animation layers
-(`setUpLayers`): base and overlays are `contents` images that change only when
-their cache key does, and only the sky and scene layers redraw each frame. The
-preview harness and tests have no window and draw all passes into one context in
-`draw(_:)`, through the same caches. `RenderCache.swift` holds the offscreen
+(`setUpLayers`): base, court, court lines, overlays and `CompositeSprite`s
+(Valentine's bokeh, Halloween's fog) are `contents` images that change only when
+their cache key does, moved and faded by the compositor; only the sky, scene and
+(for live floor art) floor layers redraw each frame. The floor layer covers the
+court's box, its `bounds` origin set so it draws in view coordinates. While the
+camera moves (`ImageSlot.settle` returns nil) the court, floor and line layers hide
+and the scene pass draws them. The preview harness and tests have no window and
+draw all passes into one context in `draw(_:)`, through the same caches, sprites
+included; `--bench-layers` times the window's split. `RenderCache.swift` holds the offscreen
 bitmap helpers, `ImageSlot` (one cached image per key; `settle` draws directly
 while the key changes every frame, as during spins and lob zooms), and
 `FrameGovernor`, which lowers the sky/scene `contentsScale` in steps (1.0 → 0.5 of
@@ -144,15 +152,19 @@ interval misses 60 fps, and restores it when there is headroom.
 `RenderSettings` (`RenderQuality` = `adaptive`|`full`, hidden `ShowFrameStats`)
 pins full resolution or shows a frame-time readout. The court surface, court
 lines and net are cached by the projection key; the court's drop shadow, the
-paddles' shadows, the Halloween moon and Christmas bulb halos are pre-blurred
-sprites instead of live `setShadow` blurs. Keep new per-frame work out of
+paddles' shadows and Christmas bulb halos are pre-blurred sprites instead of live
+`setShadow` blurs, and the Halloween moon is drawn into the cached background. Keep new per-frame work out of
 `setShadow`/transparency layers, and add static content to a cache slot. A
 per-frame image draw is cheap only unscaled, on whole device pixels and at alpha 1
 (CoreGraphics' copy path, ~0.5 ms per megapixel at 4K): a global alpha, a sub-pixel
 offset or a stretch makes it slower than a translucent fill (~2.5 ms/Mpx; see
 `--bench-fills`). So the Halloween fog is a full-width image moved by whole pixels,
 the Christmas bulb halos are pre-rendered at 16 opacities, and the static weather
-tints (fog haze, storm dimming) are part of the cached background. The view
+tints (fog haze, storm dimming) are part of the cached background. Large
+translucent shapes whose only motion is position or opacity belong in a
+`CompositeSprite`, not a pass. Stroke or fill small disjoint shapes one path at a
+time when together they would span much of the screen: CoreGraphics rasterizes a
+path over its bounding box (see `--bench-fills`'s `paths` line). The view
 renders a perspective-projected pickleball court with animated paddles, a
 scoreboard, and a left-rail widget stack. The clock and TEAM A/B labels use Monoton, the
 download page's brand face: `BrandFont.swift` registers the bundled

@@ -311,7 +311,11 @@ final class HolidayEffects {
 
     // MARK: Sky (behind the court and the widget rail)
 
-    func drawSky(_ ctx: CGContext, holiday: Holiday, bounds: CGRect) {
+    /// The animated sky. With `composited`, the parts `skySprites` returns
+    /// (Valentine's bokeh, Halloween's fog) are left out: a window shows them
+    /// as Core Animation layers. The Halloween moon is never drawn here; it is
+    /// part of the cached background (`drawStaticSky`).
+    func drawSky(_ ctx: CGContext, holiday: Holiday, bounds: CGRect, composited: Bool = false) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         let w = bounds.width, h = bounds.height
@@ -320,12 +324,13 @@ final class HolidayEffects {
         switch holiday {
         case .valentines:
             // Soft bokeh, then hearts drifting up on a breeze
-            for i in 0..<14 {
-                let c = pt(holidayHash(i, 31), 0.15 + 0.85 * holidayHash(i, 32))
-                let r = h * (0.03 + 0.06 * holidayHash(i, 33))
-                let a = 0.05 + 0.04 * sin(time * 0.6 + CGFloat(i))
-                ctx.setFillColor(rgb(1, 0.55, 0.75, a))
-                ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+            if !composited {
+                for i in 0..<Self.bokehCount {
+                    let b = bokeh(i, bounds: bounds)
+                    ctx.setFillColor(rgb(1, 0.55, 0.75, b.alpha))
+                    ctx.fillEllipse(in: CGRect(x: b.center.x - b.radius, y: b.center.y - b.radius,
+                                               width: b.radius * 2, height: b.radius * 2))
+                }
             }
             for p in sky {
                 let c = pt(p.x + sin(time * 1.2 + p.phase) * 0.012, p.y)
@@ -335,35 +340,26 @@ final class HolidayEffects {
                 ctx.fillPath()
             }
         case .halloween:
-            drawStars(ctx, count: 40, pt: pt, scale: h)
-            // Harvest moon with a halo and craters. It never moves, so the
-            // glow (a wide blur) is drawn once and reused.
-            let moon = pt(0.84, 0.80), mr = h * 0.085
-            let scale = RenderCache.deviceScale(of: ctx)
-            let moonArea = CGRect(x: moon.x - mr * 3.2, y: moon.y - mr * 3.2, width: mr * 6.4, height: mr * 6.4)
-            RenderProfiler.measure(.holidayMoon) {
-                if let sprite = moonSlot.image(for: MoonKey(area: moonArea, scale: scale), make: {
-                    RenderCache.render(moonArea, scale: scale) { self.drawMoon($0, center: moon, radius: mr) }
-                }) {
-                    RenderCache.draw(sprite, in: ctx)
-                } else {
-                    drawMoon(ctx, center: moon, radius: mr)
-                }
-            }
+            // Stars that the moon's disc covers are left out: the moon is in
+            // the background now, under the sky, and they used to be under it.
+            let moon = Self.moonGeometry(bounds)
+            drawStars(ctx, count: 40, pt: pt, scale: h, hiddenBy: (moon.center, moon.radius))
             for p in sky { drawBat(ctx, center: pt(p.x, p.y + sin(time * 2 + p.phase) * 0.01),
                                    size: p.size * h, flap: sin(time * 11 + p.phase), facingRight: p.vx > 0) }
             // Low green fog along the floor, fading out as it rises. It is drawn
             // once into a full-width image that is copied unscaled onto whole
             // device pixels, its top riding the breathing fog line: a
             // translucent fill (or a stretched image) this size costs several
-            // milliseconds a frame at 4K, a plain copy about one.
-            let fogTop = h * (0.28 + 0.02 * sin(time * 0.5))
-            RenderProfiler.measure(.holidayFog) {
-                let scale = RenderCache.deviceScale(of: ctx)
-                if let fog = fogImage(width: w, height: h, scale: scale) {
-                    let top = ((bounds.minY + fogTop) * scale).rounded() / scale
-                    ctx.draw(fog.image, in: CGRect(x: bounds.minX, y: top - fog.rect.height,
-                                                   width: fog.rect.width, height: fog.rect.height))
+            // milliseconds a frame at 4K, a plain copy about one. A window
+            // slides it as a layer instead.
+            if !composited {
+                RenderProfiler.measure(.holidayFog) {
+                    let scale = RenderCache.deviceScale(of: ctx)
+                    if let fog = fogImage(width: w, height: h, scale: scale) {
+                        let top = ((bounds.minY + fogTop(h)) * scale).rounded() / scale
+                        ctx.draw(fog.image, in: CGRect(x: bounds.minX, y: top - fog.rect.height,
+                                                       width: fog.rect.width, height: fog.rect.height))
+                    }
                 }
             }
         case .christmas:
@@ -409,12 +405,86 @@ final class HolidayEffects {
         return fogCache
     }
 
-    private struct MoonKey: Equatable { let area: CGRect; let scale: CGFloat }
-    private let moonSlot = ImageSlot<MoonKey>()
+    /// The breathing fog line's height above the bottom of a view `h` tall.
+    private func fogTop(_ h: CGFloat) -> CGFloat { h * (0.28 + 0.02 * sin(time * 0.5)) }
 
-    private func drawMoon(_ ctx: CGContext, center moon: CGPoint, radius mr: CGFloat) {
+    // MARK: Composited sky sprites
+
+    static let bokehCount = 14
+
+    private func bokeh(_ i: Int, bounds: CGRect) -> (center: CGPoint, radius: CGFloat, alpha: CGFloat) {
+        let h = bounds.height
+        let center = CGPoint(x: bounds.minX + holidayHash(i, 31) * bounds.width,
+                             y: bounds.minY + (0.15 + 0.85 * holidayHash(i, 32)) * h)
+        return (center, h * (0.03 + 0.06 * holidayHash(i, 33)), 0.05 + 0.04 * sin(time * 0.6 + CGFloat(i)))
+    }
+
+    private struct BokehKey: Equatable { let radius: CGFloat; let scale: CGFloat }
+    private var bokehSprites: [Int: (key: BokehKey, image: CachedImage)] = [:]
+
+    /// The sky's large translucent parts as images a window composites as
+    /// layers, each with its frame and opacity for this step: Valentine's
+    /// bokeh (under the hearts) and Halloween's fog (over the bats). Drawn on
+    /// the CPU they cost milliseconds a frame at 4K; as layers, only GPU time.
+    func skySprites(holiday: Holiday, bounds: CGRect, scale: CGFloat) -> [CompositeSprite] {
+        switch holiday {
+        case .valentines:
+            var sprites: [CompositeSprite] = []
+            sprites.reserveCapacity(Self.bokehCount)
+            for i in 0..<Self.bokehCount {
+                let b = bokeh(i, bounds: bounds)
+                let key = BokehKey(radius: b.radius, scale: scale)
+                let image: CachedImage
+                if let cached = bokehSprites[i], cached.key == key {
+                    image = cached.image
+                } else {
+                    let r = b.radius
+                    guard let made = RenderCache.render(CGRect(x: -r, y: -r, width: r * 2, height: r * 2),
+                                                        scale: scale, { ctx in
+                        ctx.setFillColor(self.rgb(1, 0.55, 0.75))
+                        ctx.fillEllipse(in: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
+                    }) else { continue }
+                    bokehSprites[i] = (key, made)
+                    image = made
+                }
+                sprites.append(CompositeSprite(id: "bokeh\(i)", image: image,
+                                               frame: image.rect.offsetBy(dx: b.center.x, dy: b.center.y),
+                                               opacity: b.alpha, band: .underSky))
+            }
+            return sprites
+        case .halloween:
+            guard let fog = fogImage(width: bounds.width, height: bounds.height, scale: scale) else { return [] }
+            let top = bounds.minY + fogTop(bounds.height)
+            return [CompositeSprite(id: "fog", image: fog,
+                                    frame: CGRect(x: bounds.minX, y: top - fog.rect.height,
+                                                  width: fog.rect.width, height: fog.rect.height),
+                                    opacity: 1, band: .overSky)]
+        case .christmas, .fourthOfJuly:
+            return []
+        }
+    }
+
+    // MARK: Static sky (part of the cached background)
+
+    private static func moonGeometry(_ bounds: CGRect) -> (center: CGPoint, radius: CGFloat) {
+        (CGPoint(x: bounds.minX + 0.84 * bounds.width, y: bounds.minY + 0.80 * bounds.height),
+         bounds.height * 0.085)
+    }
+
+    /// Sky decor that never moves, drawn into the view's cached background:
+    /// Halloween's harvest moon, its halo and craters. (Blended every frame,
+    /// its sprite cost about a millisecond at 4K.)
+    func drawStaticSky(_ ctx: CGContext, holiday: Holiday, bounds: CGRect) {
+        guard holiday == .halloween else { return }
+        let moon = Self.moonGeometry(bounds)
+        drawMoon(ctx, center: moon.center, radius: moon.radius, scale: RenderCache.deviceScale(of: ctx))
+    }
+
+    private func drawMoon(_ ctx: CGContext, center moon: CGPoint, radius mr: CGFloat, scale: CGFloat) {
         ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: mr * 1.2, color: rgb(1, 0.85, 0.55, 0.9))
+        // Shadow blur is in device pixels, so scale it to keep the halo's size
+        // in points on a Retina bitmap.
+        ctx.setShadow(offset: .zero, blur: mr * 1.2 * scale, color: rgb(1, 0.85, 0.55, 0.9))
         ctx.setFillColor(rgb(1, 0.92, 0.70))
         ctx.fillEllipse(in: CGRect(x: moon.x - mr, y: moon.y - mr, width: mr * 2, height: mr * 2))
         ctx.restoreGState()
@@ -453,10 +523,12 @@ final class HolidayEffects {
         return image
     }
 
-    private func drawStars(_ ctx: CGContext, count: Int, pt: (CGFloat, CGFloat) -> CGPoint, scale: CGFloat) {
+    private func drawStars(_ ctx: CGContext, count: Int, pt: (CGFloat, CGFloat) -> CGPoint, scale: CGFloat,
+                           hiddenBy disc: (center: CGPoint, radius: CGFloat)? = nil) {
         for i in 0..<count {
             let c = pt(holidayHash(i, 1), 0.45 + 0.55 * holidayHash(i, 2))
             let r = scale / 720 * (0.6 + 1.4 * holidayHash(i, 3))
+            if let disc, hypot(c.x - disc.center.x, c.y - disc.center.y) < disc.radius + r { continue }
             let a = 0.35 + 0.3 * sin(time * (1 + 2 * holidayHash(i, 4)) + CGFloat(i))
             ctx.setFillColor(rgb(1, 1, 0.95, a))
             ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))

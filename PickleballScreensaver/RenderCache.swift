@@ -87,6 +87,25 @@ enum RenderCache {
     }
 }
 
+/// A cached image a window shows as its own Core Animation layer, placed and
+/// faded per frame by the compositor instead of being drawn into a layer.
+/// Without a window (the preview harness, tests) the same content is drawn
+/// in its pass.
+struct CompositeSprite {
+    /// Where the sprite stacks among the view's layers (`zPosition`).
+    enum Band: Int {
+        case underSky = -9   // above the background, under the sky layer
+        case overSky = -7    // above the sky layer, under the court
+
+        var zPosition: CGFloat { CGFloat(rawValue) }
+    }
+    let id: String
+    let image: CachedImage
+    let frame: CGRect
+    let opacity: CGFloat
+    let band: Band
+}
+
 /// One cached image and the key it was drawn for. A class, so a slot stored on
 /// the view can be filled from a closure that also reads the view.
 final class ImageSlot<Key: Equatable> {
@@ -234,11 +253,11 @@ extension CALayer {
 // MARK: - Profiling
 
 /// Regions of the frame the benchmark can time on their own. Spans may nest
-/// (the holiday sky contains its fog and moon; the court contains its shadow
+/// (the holiday sky contains its fog; the court contains its shadow
 /// when it is drawn directly; paddles contain their shadow and sprite draws),
 /// so they don't add up to the pass totals.
 enum RenderSpan: Int, CaseIterable {
-    case holidaySky, holidayFog, holidayMoon, weather, ghosts
+    case holidaySky, holidayFog, weather, ghosts
     case court, courtShadow, floorArt, courtLines, candyCane
     case bursts, ballShadow, trail, halos, paddles, paddleShadow, paddleSprite, ball, net, netDecor
     case overlayKeys
@@ -247,7 +266,6 @@ enum RenderSpan: Int, CaseIterable {
         switch self {
         case .holidaySky: return "holiday-sky"
         case .holidayFog: return "fog"
-        case .holidayMoon: return "moon"
         case .weather: return "weather"
         case .ghosts: return "ghosts"
         case .court: return "court"
