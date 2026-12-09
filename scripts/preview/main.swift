@@ -332,6 +332,11 @@ if bench {
     let header = "   draw ms       p95       max    cold   step ms     fps |  window   comp |   base    sky  scene   keys  overlay"
     print(pad("appearance", 22) + header)
     RenderProfiler.enabled = benchSpans
+    // A --force-lob bench reports how many lobs fell in the timed frames, so the
+    // run can be checked to have exercised the lob zoom.
+    let countLobs = args.contains("--force-lob")
+    let priorSink = view.simStats
+    var lobs = 0
     for preset in presets {
         if let preset {
             view.applyAppearance(preset)
@@ -344,6 +349,13 @@ if bench {
             clock += 1.0 / Double(fps)
             if let dateBase { view.previewDate = Date(timeIntervalSince1970: dateBase + clock) }
             view.step(now: clock, dt: 1 / CGFloat(fps))
+        }
+        if countLobs {
+            lobs = 0
+            view.simStats = { line in
+                priorSink?(line)
+                if line.hasPrefix("shot ") && line.contains(" type=lob ") { lobs += 1 }
+            }
         }
         var drawTimes: [Double] = [], stepTimes: [Double] = []
         drawTimes.reserveCapacity(frames); stepTimes.reserveCapacity(frames)
@@ -370,6 +382,7 @@ if bench {
                 for (i, v) in view.lastPassMs.enumerated() { passTotals[i] += v }
             }
         }
+        view.simStats = priorSink
         let steady = Double(frames - 1)
         let d = stats(Array(drawTimes.dropFirst())), st = stats(Array(stepTimes.dropFirst()))
         let name = (preset ?? view.appearancePreset).rawValue
@@ -381,6 +394,7 @@ if bench {
                          d.mean, d.p95, d.max, drawTimes[0], st.mean, fpsEstimate,
                          windowMs, compositeMs, p[0], p[1], p[2], p[3], p[4])
         print(pad(name, 22) + row)
+        if countLobs { print("    lobs: \(lobs)") }
         if benchSpans {
             let spans = RenderSpan.allCases
                 .map { (label: $0.label, value: ms(RenderProfiler.totalNs[$0.rawValue]) / steady) }

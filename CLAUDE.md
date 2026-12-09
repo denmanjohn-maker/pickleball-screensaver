@@ -57,7 +57,8 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
 - `--picture=PATH` — image hidden under the Picture Reveal court (default: bundled
   `background.png`; previews never download photos)
 - `--force-drop` / `--force-drive` — every third shot is a drop / drive
-- `--force-speedup` / `--force-lob` / `--lefty` — force those behaviors
+- `--force-speedup` / `--force-lob` / `--lefty` — force those behaviors (a `--force-lob`
+  bench also prints how many lobs fell in each timed run)
 - `--no-runaround` — time-rich backhands are never run around for a forehand
 - `--clean` — rallies end on winners only (no scripted errors)
 - `--size=WxH` — override the 1280x720 render size

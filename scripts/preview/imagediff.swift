@@ -1,6 +1,7 @@
 // Compares same-named PNGs in two directories and prints, per image, the share
 // of pixels that differ by more than a rounding step and the largest channel
-// difference. Informational: always exits 0 unless an image can't be read.
+// difference. Pixel differences are informational (exit 0); exits 1 if any image
+// is unreadable, missing or resized, and 2 if the before directory has no PNGs.
 //
 //   swiftc scripts/preview/imagediff.swift -o /tmp/imagediff
 //   /tmp/imagediff <before-dir> <after-dir>
@@ -29,19 +30,27 @@ func pixels(_ url: URL) -> (width: Int, height: Int, bytes: [UInt8])? {
 
 let before = URL(fileURLWithPath: args[1], isDirectory: true)
 let after = URL(fileURLWithPath: args[2], isDirectory: true)
-let names = ((try? FileManager.default.contentsOfDirectory(atPath: before.path)) ?? [])
-    .filter { $0.hasSuffix(".png") }.sorted()
+guard let listing = try? FileManager.default.contentsOfDirectory(atPath: before.path) else {
+    fputs("imagediff: can't read \(before.path)\n", stderr)
+    exit(2)
+}
+let names = listing.filter { $0.hasSuffix(".png") }.sorted()
+guard !names.isEmpty else {
+    fputs("imagediff: no PNGs in \(before.path)\n", stderr)
+    exit(2)
+}
+var failed = false
 print("image                       changed px   max delta   mean delta")
 for name in names {
     let label = name.padding(toLength: 26, withPad: " ", startingAt: 0)
     guard let a = pixels(before.appendingPathComponent(name)) else {
-        print("\(label)  unreadable before image"); continue
+        print("\(label)  unreadable before image"); failed = true; continue
     }
     guard let b = pixels(after.appendingPathComponent(name)) else {
-        print("\(label)  missing after image"); continue
+        print("\(label)  missing or unreadable after image"); failed = true; continue
     }
     guard a.width == b.width, a.height == b.height else {
-        print("\(label)  size changed \(a.width)x\(a.height) -> \(b.width)x\(b.height)"); continue
+        print("\(label)  size changed \(a.width)x\(a.height) -> \(b.width)x\(b.height)"); failed = true; continue
     }
     var changed = 0, maxDelta = 0, total = 0
     for i in stride(from: 0, to: a.bytes.count, by: 4) {
@@ -58,3 +67,4 @@ for name in names {
     print(label + String(format: "  %9.3f%%   %9d   %10.4f",
                          100 * Double(changed) / Double(count), maxDelta, Double(total) / Double(count * 3)))
 }
+exit(failed ? 1 : 0)
