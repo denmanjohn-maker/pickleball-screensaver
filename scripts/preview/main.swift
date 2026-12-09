@@ -21,6 +21,8 @@
 //   --rotation=classic,blacklight  rotate selected appearances; --rotation-minutes=N
 //   --date=YYYY-MM-DD  synthetic calendar date (UTC) for the clock, daily drill and Holiday Auto
 //   --weather=CODE [--day|--night] [--local-time=HH:MM]  synthetic ambience
+//   --widgets[=METRO]  show the weather and tournament cards with fixed sample data
+//                  (no network) for a tracked metro, default Dallas
 //   --blacklight / --classic     legacy appearance overrides
 //   --picture=PATH image hidden under the Picture Reveal court (default: bundled background.png)
 //   --force-drop / --force-drive every third shot is a drop / drive
@@ -220,6 +222,14 @@ if !seeded && args.contains("--lefty") {
 }
 if seeded { view.ambientEnabled = false }
 if seeded && dateBase == nil { dateBase = 1_791_014_400 }
+if args.contains("--widgets") || flagValue("widgets") != nil {
+    let name = flagValue("widgets") ?? "Dallas"
+    guard let metro = TournamentMetros.all.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+        usageError("unknown --widgets=\(name); use a tracked metro such as Dallas or Denver")
+    }
+    let start = dateBase.map { Date(timeIntervalSince1970: $0 + startClock) } ?? Date()
+    view.setPreviewWidgets(metro: metro, date: start)
+}
 
 // Benchmark: time the simulation step and the full-frame draw separately.
 // The bitmap is reused so allocation doesn't count against the draw.

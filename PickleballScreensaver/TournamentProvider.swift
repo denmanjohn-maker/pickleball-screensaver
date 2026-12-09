@@ -108,6 +108,32 @@ struct TournamentSnapshot {
     var totalCount: Int
 }
 
+extension TournamentSnapshot {
+    /// Sample events for the preview harness and the download page's
+    /// screenshots (no network). Names are illustrative; dates count forward
+    /// from `from`, as calendar days in UTC like the API's.
+    static func previewSample(metro: TournamentMetro, from: Date) -> TournamentSnapshot {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let today = utc.startOfDay(for: from)
+        func day(_ offset: Int) -> Date { utc.date(byAdding: .day, value: offset, to: today) ?? today }
+        let events: [(String, Int, Int)] = [
+            ("Fall Classic Doubles", 9, 10),
+            ("Metro Mixed Doubles Open", 16, 17),
+            ("Indoor Championships", 23, 25),
+            ("Harvest Smash Round Robin", 30, 30),
+            ("Senior Games Qualifier", 37, 38),
+            ("Holiday Shootout", 51, 52),
+        ]
+        let entries = events.map { event in
+            Entry(name: event.0, startDate: day(event.1), endDate: event.2 > event.1 ? day(event.2) : nil,
+                  isCanceled: false)
+        }
+        return TournamentSnapshot(metroName: metro.name, metroState: metro.state, windowMonths: 3,
+                                  entries: entries, totalCount: entries.count)
+    }
+}
+
 // Tournament API JSON — property names mirror the API's camelCase fields
 private struct TournamentApiDto: Decodable {
     let name: String
@@ -153,6 +179,14 @@ final class TournamentProvider {
     init(settings: TournamentSettings, weatherSettings: WeatherSettings) {
         self.settings = settings
         self.weatherSettings = weatherSettings
+    }
+
+    /// A provider that never fetches and always shows `snapshot` (preview harness).
+    init(settings: TournamentSettings, weatherSettings: WeatherSettings, fixedSnapshot: TournamentSnapshot) {
+        self.settings = settings
+        self.weatherSettings = weatherSettings
+        self.snapshot = fixedSnapshot
+        self.nextFetch = .infinity
     }
 
     func updateIfNeeded() {

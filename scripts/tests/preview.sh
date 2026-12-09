@@ -23,6 +23,7 @@ expect_invalid "unknown --appearance" 1 90 --appearance=invalid
 expect_invalid "bad --date" 1 90 --date=yesterday
 expect_invalid "unknown --profile" 1 90 --profile=invalid
 expect_invalid "--local-time must be HH:MM" 1 90 --weather=61 --local-time=25:00
+expect_invalid "unknown --widgets" 1 90 --widgets=Atlantis
 
 flags=(--fps=4 --sample-every=1 --seed=42 --classic --doubles --motion=still --size=320x180)
 "$preview" "$work/first" 0.375 0 "${flags[@]}" --frame=0
@@ -64,6 +65,16 @@ for appearance in blacklight living-court ink-and-paper rally-painting sun-faded
     exit 1
   fi
 done
+# Sample weather and tournament cards are deterministic and actually draw
+for run in widgets widgets-repeat; do
+  "$preview" "$work/$run" 8 55 --seed=42 --appearance=classic --widgets=Denver \
+    --motion=standard --size=320x180 --sample-every=60 --frame=7
+done
+cmp "$work/widgets/frame_00007.png" "$work/widgets-repeat/frame_00007.png"
+if cmp -s "$work/classic/frame_00007.png" "$work/widgets/frame_00007.png"; then
+  echo "FAIL: --widgets drew no weather or tournament cards" >&2
+  exit 1
+fi
 # Holiday Auto wears each holiday for its whole month and is Classic otherwise
 auto_check() {   # auto_check <date> <expected appearance>
   local date=$1 expected=$2

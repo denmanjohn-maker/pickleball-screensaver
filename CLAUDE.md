@@ -51,6 +51,9 @@ swiftc -sdk "$(xcrun --show-sdk-path)" -target "$(uname -m)-apple-macos14.0" \
   Holiday Auto's month (seeded runs otherwise use a fixed October day)
 - `--rotation=classic,blacklight,…` / `--rotation-minutes=N` — synthetic appearance rotation
 - `--weather=CODE --local-time=HH:MM [--day|--night]` — synthetic atmosphere
+- `--widgets[=METRO]` — weather and tournament cards with fixed sample data (no
+  network) for a tracked metro (default Dallas); the sample weather leaves the
+  atmosphere unchanged
 - `--picture=PATH` — image hidden under the Picture Reveal court (default: bundled
   `background.png`; previews never download photos)
 - `--force-drop` / `--force-drive` — every third shot is a drop / drive
@@ -81,7 +84,9 @@ screenshots. All but Rally Painting use the same seed and frame; Rally Painting
 uses a later frame to show accumulated artwork. All use no-spin framing.
 Defaults are seed 42, frame 210 (about 7 seconds), and painting frame 3000
 (about 100 seconds). Override with `--seed N`,
-`--frame N`, `--painting-frame N`, or `--singles` / `--doubles`.
+`--frame N`, `--painting-frame N`, or `--singles` / `--doubles`. Shots include the
+weather and tournament cards (`--widgets`, Dallas sample data); pass
+`--widgets METRO` for another tracked metro or `--no-widgets` to leave them out.
 macOS only (needs `swiftc` and `sips`).
 
 ## Architecture
