@@ -339,6 +339,9 @@ class PickleballScreensaverView: ScreenSaverView {
                clock.text == clockText(at: previewDate ?? Date()) {
                 clockSlot.store(clock.image, for: overlayCommonKey(bounds, scale: clock.scale) + "|" + clock.text)
             }
+            installPreparedOverlays(for: preset)
+        } else {
+            preparedOverlays = nil
         }
         setNeedsDisplay(bounds)
     }
@@ -1162,12 +1165,127 @@ class PickleballScreensaverView: ScreenSaverView {
     /// Everything above the scene, as cached images. Each is redrawn only when
     /// what it shows changes: the clock once a minute, the score once a point,
     /// the rail cards when a provider fetches or the tournament page turns.
+    /// The rail's key, or nil when it shows no card.
+    private func railKey(common: String, drill: Drill?) -> String? {
+        guard weatherProvider?.snapshot != nil || tournamentProvider != nil || drill != nil else { return nil }
+        return common + "|w\(weatherProvider?.revision ?? -1)|t\(tournamentProvider?.revision ?? -1)"
+            + "|d\(drill?.name ?? "-")"
+    }
+
+    /// The rail's cards, cropped, and their drop shadows.
+    private func makeRail(rect: NSRect, scale: CGFloat, drill: Drill?) -> (image: CachedImage?, shadow: CachedImage?) {
+        let rail = railMetrics(rect)
+        let railArea = CGRect(x: 0, y: 0, width: min(rect.width, rail.x + rail.width + rail.pad * 3),
+                              height: rect.height)
+        let tournamentTop = tournamentsTop(rect, rail)
+        collectedCards = []
+        defer { collectedCards = nil }
+        let full = RenderProfiler.measure(.overlayRail) { RenderCache.render(railArea, scale: scale) { ctx in
+            _ = self.drawWeather(ctx: ctx, rect: rect, rail: rail, top: rect.height * 0.95)
+            _ = self.drawTournaments(ctx: ctx, rect: rect, rail: rail,
+                                     top: tournamentTop, part: .chrome)
+            if let drill { self.drawDrill(ctx: ctx, rect: rect, rail: rail, bottom: rect.height * 0.05,
+                                          drill: drill) }
+        } }
+        // The cards' soft shadows were 2-3 Mpx of full-resolution blur
+        // at 4K; at a quarter of the scale they are a small image the
+        // compositor stretches under the cards.
+        let cards = collectedCards ?? []
+        let shadow = RenderProfiler.measure(.overlayRailShadow) { () -> CachedImage? in
+            guard !cards.isEmpty else { return nil }
+            let path = CGMutablePath()
+            for card in cards {
+                path.addRoundedRect(in: card, cornerWidth: rail.corner, cornerHeight: rail.corner)
+            }
+            // `setShadow` in the card bitmap measured these in device
+            // pixels; `shadow(of:)` takes points, so keep the same size.
+            guard let small = RenderCache.shadow(of: path,
+                                                 offset: CGSize(width: 0, height: -rail.pad * 0.3 / scale),
+                                                 blur: rail.pad / scale,
+                                                 color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.22),
+                                                 scale: max(0.05, scale / 4))
+            else { return nil }
+            if self.compositing { return small }
+            // One context (previews, tests, the bench) has no compositor:
+            // stretch it once here, so each frame is an unscaled blit.
+            return RenderCache.render(small.rect, scale: scale) { ctx in
+                ctx.interpolationQuality = .medium
+                ctx.draw(small.image, in: small.rect)
+            }
+        }
+        guard let full else { return (nil, shadow) }
+        guard let first = cards.first else { return (full, shadow) }
+        return (RenderCache.crop(full, to: cards.dropFirst().reduce(first) { $0.union($1) }
+                                             .insetBy(dx: -2, dy: -2)), shadow)
+    }
+
+    /// The scoreboard's key, from the score it shows.
+    private func scoreKey(common: String) -> String {
+        common + "|\(engine.nearScore)-\(engine.farScore)|\(engine.nearServing)"
+            + "|\(engine.serverNumber)|\(engine.format)|\(engine.nearGames)-\(engine.farGames)"
+    }
+
+    /// The scoreboard, cropped to what it draws.
+    private func makeScore(rect: NSRect, scale: CGFloat) -> CachedImage? {
+        let scoreSize = overlayUnit(rect) * 0.038
+        let scoreY = rect.height * 0.18
+        let scoreArea = CGRect(x: 0, y: scoreY - scoreSize * 3, width: rect.width, height: scoreSize * 5.5)
+        return RenderProfiler.measure(.overlayScore) { () -> CachedImage? in
+            var drawn = CGRect.null
+            let full = RenderCache.render(scoreArea, scale: scale) { drawn = self.drawScoreboard(ctx: $0, rect: rect) }
+            return full.map { drawn.isNull ? $0 : RenderCache.crop($0, to: drawn.insetBy(dx: -2, dy: -2)) }
+        }
+    }
+
+    /// A pending appearance's rail and score, drawn with its theme in a frame
+    /// while its preparation runs, so the switch frame only installs them.
+    /// They read view state (providers, the score), so they are drawn here on
+    /// the main thread with the theme swapped in, not on the queue.
+    private var preparedOverlays: (preset: AppearancePreset, rail: (key: String, image: CachedImage?, shadow: CachedImage?)?,
+                                   score: (key: String, image: CachedImage?))?
+
+    private func prerenderOverlays(for preset: AppearancePreset, rect: NSRect, scale: CGFloat) {
+        let savedTheme = theme, savedPreset = appearancePreset
+        theme = preset.theme
+        appearancePreset = preset
+        cacheGeneration += 1      // the keys as they will be after the switch
+        defer {
+            theme = savedTheme
+            appearancePreset = savedPreset
+            cacheGeneration -= 1
+        }
+        let common = overlayCommonKey(rect, scale: scale)
+        let drill = currentDrill()
+        var rail: (key: String, image: CachedImage?, shadow: CachedImage?)?
+        if let key = railKey(common: common, drill: drill) {
+            let made = makeRail(rect: rect, scale: scale, drill: drill)
+            rail = (key, made.image, made.shadow)
+        }
+        let key = scoreKey(common: common)
+        preparedOverlays = (preset, rail, (key, makeScore(rect: rect, scale: scale)))
+    }
+
+    /// Installs `preparedOverlays` for `preset` (after `cacheGeneration` moved).
+    /// A key that no longer matches (a new point, new weather) is rebuilt as before.
+    private func installPreparedOverlays(for preset: AppearancePreset) {
+        defer { preparedOverlays = nil }
+        guard let prepared = preparedOverlays, prepared.preset == preset else { return }
+        if let rail = prepared.rail, let image = rail.image {
+            railSlot.store(image, for: rail.key)
+            railShadow = (rail.key, rail.shadow)
+        }
+        if let image = prepared.score.image { scoreSlot.store(image, for: prepared.score.key) }
+    }
+
     private func overlayItems(scale: CGFloat) -> [OverlayItem] {
         var items: [OverlayItem] = []
         let rect = bounds
         let unit = overlayUnit(rect)
         let common = overlayCommonKey(rect, scale: scale)
         lastOverlayScale = scale
+        if let pending = pendingPreset, preparedOverlays?.preset != pending {
+            prerenderOverlays(for: pending, rect: rect, scale: scale)
+        }
 
         // Widget-style left rail: weather / tournaments cards flowing down from
         // the top margin, with drill-of-the-day pinned to the bottom margin.
@@ -1178,50 +1296,11 @@ class PickleballScreensaverView: ScreenSaverView {
         // The tournament card sits below the weather card, so its rows move
         // when weather arrives; both images use the same top.
         let tournamentTop = tournamentsTop(rect, rail)
-        if weatherProvider?.snapshot != nil || tournamentProvider != nil || drill != nil {
-            let key = common + "|w\(weatherProvider?.revision ?? -1)|t\(tournamentProvider?.revision ?? -1)"
-                + "|d\(drill?.name ?? "-")"
+        if let key = railKey(common: common, drill: drill) {
             if let image = railSlot.image(for: key, make: {
-                collectedCards = []
-                defer { collectedCards = nil }
-                let full = RenderProfiler.measure(.overlayRail) { RenderCache.render(railArea, scale: scale) { ctx in
-                    _ = self.drawWeather(ctx: ctx, rect: rect, rail: rail, top: rect.height * 0.95)
-                    _ = self.drawTournaments(ctx: ctx, rect: rect, rail: rail,
-                                             top: tournamentTop, part: .chrome)
-                    if let drill { self.drawDrill(ctx: ctx, rect: rect, rail: rail, bottom: rect.height * 0.05,
-                                                  drill: drill) }
-                } }
-                // The cards' soft shadows were 2-3 Mpx of full-resolution blur
-                // at 4K; at a quarter of the scale they are a small image the
-                // compositor stretches under the cards.
-                let cards = collectedCards ?? []
-                let shadow = RenderProfiler.measure(.overlayRailShadow) { () -> CachedImage? in
-                    guard !cards.isEmpty else { return nil }
-                    let path = CGMutablePath()
-                    for card in cards {
-                        path.addRoundedRect(in: card, cornerWidth: rail.corner, cornerHeight: rail.corner)
-                    }
-                    // `setShadow` in the card bitmap measured these in device
-                    // pixels; `shadow(of:)` takes points, so keep the same size.
-                    guard let small = RenderCache.shadow(of: path,
-                                                         offset: CGSize(width: 0, height: -rail.pad * 0.3 / scale),
-                                                         blur: rail.pad / scale,
-                                                         color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.22),
-                                                         scale: max(0.05, scale / 4))
-                    else { return nil }
-                    if self.compositing { return small }
-                    // One context (previews, tests, the bench) has no compositor:
-                    // stretch it once here, so each frame is an unscaled blit.
-                    return RenderCache.render(small.rect, scale: scale) { ctx in
-                        ctx.interpolationQuality = .medium
-                        ctx.draw(small.image, in: small.rect)
-                    }
-                }
-                railShadow = (key, shadow)
-                guard let full else { return nil }
-                guard let first = cards.first else { return full }
-                return RenderCache.crop(full, to: cards.dropFirst().reduce(first) { $0.union($1) }
-                                                    .insetBy(dx: -2, dy: -2))
+                let made = makeRail(rect: rect, scale: scale, drill: drill)
+                railShadow = (key, made.shadow)
+                return made.image
             }) {
                 if let shadow = railShadow, shadow.key == key, let shadowImage = shadow.image {
                     items.append(OverlayItem(id: "rail-shadow", image: shadowImage, alpha: 1))
@@ -1249,15 +1328,8 @@ class PickleballScreensaverView: ScreenSaverView {
         // Scoreboard pill, games tally and serve marker
         let scoreSize = unit * 0.038
         let scoreY = rect.height * 0.18
-        let scoreKey = common + "|\(engine.nearScore)-\(engine.farScore)|\(engine.nearServing)"
-            + "|\(engine.serverNumber)|\(engine.format)|\(engine.nearGames)-\(engine.farGames)"
-        let scoreArea = CGRect(x: 0, y: scoreY - scoreSize * 3, width: rect.width, height: scoreSize * 5.5)
-        if let image = scoreSlot.image(for: scoreKey, make: {
-            RenderProfiler.measure(.overlayScore) { () -> CachedImage? in
-                var drawn = CGRect.null
-                let full = RenderCache.render(scoreArea, scale: scale) { drawn = self.drawScoreboard(ctx: $0, rect: rect) }
-                return full.map { drawn.isNull ? $0 : RenderCache.crop($0, to: drawn.insetBy(dx: -2, dy: -2)) }
-            }
+        if let image = scoreSlot.image(for: scoreKey(common: common), make: {
+            makeScore(rect: rect, scale: scale)
         }) {
             items.append(OverlayItem(id: "score", image: image, alpha: 1))
         }
