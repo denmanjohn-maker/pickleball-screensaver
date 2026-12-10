@@ -507,6 +507,38 @@ check(movingReveal.warpScale == nil, "Reset kept the Picture Reveal warp scale")
 for k in 0..<2 { _ = bitmap { movingReveal.draw($0, corners: revealCorners(CGFloat(k) * 4), scale: 1) } }
 check(movingReveal.warpScale == 1, "Picture Reveal motion carried across reset()")
 
+// A window composites the scratched-through photo flat, in court space, and
+// maps it onto the court with a layer transform whose corners are the court's
+// (the same projective mapping as Core Image's perspective warp).
+func revealAlpha(_ image: CGImage, x: Int, y: Int) -> UInt8 {
+    guard let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                              bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+          let data = ctx.data else { return 0 }
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    let bytes = data.bindMemory(to: UInt8.self, capacity: ctx.bytesPerRow * image.height)
+    return bytes[(image.height - 1 - y) * ctx.bytesPerRow + x * 4 + 3]   // y counts up from the bottom
+}
+let revealLayers = scratchedReveal().layerImages()
+check(revealLayers.map { $0.id } == ["reveal"], "Picture Reveal layers: \(revealLayers.map { $0.id })")
+if let masked = revealLayers.first?.image {
+    check(masked.width == PictureReveal.photoSize.width && masked.height == PictureReveal.photoSize.height,
+          "Masked Picture Reveal photo is not court-space sized")
+    // The stripe crosses the middle of the court (z 0.5); the far end is covered.
+    check(revealAlpha(masked, x: 320, y: 704) > 200 && revealAlpha(masked, x: 320, y: 1337) == 0,
+          "Masked Picture Reveal photo is not opaque only where scratched")
+}
+let courtQuad = [CGPoint(x: 512, y: 300), CGPoint(x: 3300, y: 310), CGPoint(x: 2600, y: 1520),
+                 CGPoint(x: 1200, y: 1490)]
+if let t = RenderCache.quadTransform(size: CGSize(width: 640, height: 1408), to: courtQuad) {
+    let mapped = [CGPoint.zero, CGPoint(x: 640, y: 0), CGPoint(x: 640, y: 1408), CGPoint(x: 0, y: 1408)]
+        .map { RenderCache.apply(t, to: $0) }
+    check(zip(mapped, courtQuad).allSatisfy { hypot($0.x - $1.x, $0.y - $1.y) < 1e-6 },
+          "Layer transform does not map the photo's corners onto the court's: \(mapped)")
+} else {
+    check(false, "No layer transform for a court quad")
+}
+
 func revealRender(_ picture: CGImage) -> Data {
     let view = artView(.pictureReveal)
     view.previewPicture = picture

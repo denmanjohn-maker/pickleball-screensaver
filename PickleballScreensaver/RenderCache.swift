@@ -142,6 +142,7 @@ struct CompositeSprite {
         case underSky     // above the background, under the sky layer
         case overSky      // above the sky layer, under the court
         case underCourt   // above the over-sky sprites, under the court surface
+        case floorArt     // above the court surface and floor layer, under the line glow
         case underLines   // above the court surface and floor art, under the lines
 
         var zPosition: CGFloat {
@@ -149,6 +150,7 @@ struct CompositeSprite {
             case .underSky: return -9
             case .overSky: return -7
             case .underCourt: return -6.5
+            case .floorArt: return -4.8
             case .underLines: return -4.5
             }
         }
@@ -158,6 +160,51 @@ struct CompositeSprite {
     let frame: CGRect
     let opacity: CGFloat
     let band: Band
+    /// Orders sprites within a band (added to its `zPosition`).
+    var zBias: CGFloat = 0
+    /// When set, the layer is the image's own size at the origin, mapped by
+    /// this transform (`frame` is ignored): a court-space image the compositor
+    /// warps onto the projected court (`RenderCache.quadTransform`).
+    var transform: CATransform3D?
+}
+
+extension RenderCache {
+    /// The layer transform that maps a `size` rectangle at the origin onto
+    /// `corners` (the images of its bottom-left, bottom-right, top-right and
+    /// top-left corners), or nil for a degenerate quad. Any four points in
+    /// general position are a projective image of a rectangle, so this is the
+    /// same mapping as Core Image's CIPerspectiveTransform, as a 3x3 homography
+    /// written into a CATransform3D (row vectors: x' = (x m11 + y m21 + m41) / w).
+    static func quadTransform(size: CGSize, to corners: [CGPoint]) -> CATransform3D? {
+        guard corners.count == 4, size.width > 0, size.height > 0 else { return nil }
+        let p0 = corners[0], p1 = corners[1], p2 = corners[2], p3 = corners[3]
+        // Unit square to quad (Heckbert): (0,0)→p0, (1,0)→p1, (1,1)→p2, (0,1)→p3.
+        let dx1 = p1.x - p2.x, dx2 = p3.x - p2.x, dx3 = p0.x - p1.x + p2.x - p3.x
+        let dy1 = p1.y - p2.y, dy2 = p3.y - p2.y, dy3 = p0.y - p1.y + p2.y - p3.y
+        var g: CGFloat = 0, h: CGFloat = 0
+        if dx3 != 0 || dy3 != 0 {
+            let den = dx1 * dy2 - dx2 * dy1
+            guard abs(den) > 1e-12 else { return nil }
+            g = (dx3 * dy2 - dx2 * dy3) / den
+            h = (dx1 * dy3 - dx3 * dy1) / den
+        }
+        let a = p1.x - p0.x + g * p1.x, b = p3.x - p0.x + h * p3.x
+        let d = p1.y - p0.y + g * p1.y, e = p3.y - p0.y + h * p3.y
+        let w = size.width, ht = size.height
+        guard [a, b, d, e, g, h].allSatisfy({ $0.isFinite }) else { return nil }
+        var t = CATransform3DIdentity
+        t.m11 = a / w;  t.m12 = d / w;  t.m14 = g / w
+        t.m21 = b / ht; t.m22 = e / ht; t.m24 = h / ht
+        t.m41 = p0.x;   t.m42 = p0.y;   t.m44 = 1
+        return t
+    }
+
+    /// Where `quadTransform`'s matrix sends a point of the layer (for tests).
+    static func apply(_ t: CATransform3D, to p: CGPoint) -> CGPoint {
+        let w = p.x * t.m14 + p.y * t.m24 + t.m44
+        return CGPoint(x: (p.x * t.m11 + p.y * t.m21 + t.m41) / w,
+                       y: (p.x * t.m12 + p.y * t.m22 + t.m42) / w)
+    }
 }
 
 /// One cached image and the key it was drawn for. A class, so a slot stored on

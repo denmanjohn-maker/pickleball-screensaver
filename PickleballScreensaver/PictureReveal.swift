@@ -42,7 +42,7 @@ final class PictureReveal {
     /// 0...1 while the end-of-game full reveal is showing, nil otherwise.
     private(set) var finale: CGFloat?
     /// Previous photo fading out after a swap, with its remaining time.
-    private var outgoing: (image: CIImage, id: Int, remaining: CGFloat)?
+    private var outgoing: (image: CIImage, cg: CGImage, id: Int, remaining: CGFloat)?
 
     private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
     /// The corners of the last draw, and whether they had just changed then:
@@ -54,6 +54,8 @@ final class PictureReveal {
     private(set) var warpScale: CGFloat?
     private var revealedCache: (key: CacheKey, image: CGImage, rect: CGRect)?
     private var fullCache: [Int: (key: CacheKey, image: CGImage, rect: CGRect)] = [:]
+    /// The scratched-through photo in court space, for a window's layers.
+    private var maskedCache: (photo: Int, mask: Int, image: CGImage)?
 
     private struct CacheKey: Equatable {
         let corners: [CGPoint]
@@ -101,6 +103,7 @@ final class PictureReveal {
         sincePublish = 0
         revealedCache = nil
         fullCache.removeAll()
+        maskedCache = nil
         lastCorners = nil
         cornersChanged = false
         warpScale = nil
@@ -203,6 +206,50 @@ final class PictureReveal {
         }
     }
 
+    // MARK: Composited (a window)
+
+    /// The court-space images a window shows as layers that Core Animation
+    /// maps onto the court (`RenderCache.quadTransform`), back to front with
+    /// their opacities: the outgoing photo while it fades, the scratched-through
+    /// photo, and the full photo during a game's finale. The GPU then does the
+    /// perspective warp `draw` does with Core Image, so a moving camera costs no
+    /// CPU; only a changed mask (at most 20 times a second) is recomposed, flat.
+    func layerImages() -> [(id: String, image: CGImage, alpha: CGFloat)] {
+        var layers: [(id: String, image: CGImage, alpha: CGFloat)] = []
+        if let fade = outgoing {
+            let alpha = smoothstep(fade.remaining / Self.crossFadeDuration)
+            if alpha >= 1.0 / 255 { layers.append(("reveal-out", fade.cg, alpha)) }
+        }
+        guard let photo else { return layers }
+        if hasRevealed, let masked = maskedPhoto(photo) {
+            layers.append(("reveal", masked, 1))
+        }
+        if let progress = finale, progress > 0 {
+            layers.append(("reveal-full", photo, smoothstep(progress)))
+        }
+        return layers
+    }
+
+    /// The photo where the mask is uncovered, transparent elsewhere.
+    private func maskedPhoto(_ photo: CGImage) -> CGImage? {
+        if let cached = maskedCache, cached.photo == photoID, cached.mask == maskRevision {
+            return cached.image
+        }
+        let rect = CGRect(x: 0, y: 0, width: photo.width, height: photo.height)
+        guard let maskImage = mask.makeImage(),
+              let ctx = CGContext(data: nil, width: photo.width, height: photo.height, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: photo.colorSpace ?? RenderCache.sRGB,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // A gray image without alpha clips by its samples, as CIBlendWithMask
+        // uses the mask's luminance; it is scaled up smoothly to the photo.
+        ctx.interpolationQuality = .medium
+        ctx.clip(to: rect, mask: maskImage)
+        ctx.draw(photo, in: rect)
+        guard let image = ctx.makeImage() else { return nil }
+        maskedCache = (photoID, maskRevision, image)
+        return image
+    }
+
     private func drawWarped(_ ctx: CGContext, _ warped: (image: CGImage, rect: CGRect), alpha: CGFloat) {
         guard alpha > 0 else { return }
         ctx.saveGState()
@@ -252,7 +299,7 @@ final class PictureReveal {
     // MARK: Internals
 
     private func startNextGame() {
-        if let photoCI { outgoing = (photoCI, photoID, Self.crossFadeDuration) }
+        if let photoCI, let photo { outgoing = (photoCI, photo, photoID, Self.crossFadeDuration) }
         finale = nil
         clearMask()
         lastPoint = nil

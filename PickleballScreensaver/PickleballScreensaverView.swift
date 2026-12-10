@@ -1031,8 +1031,31 @@ class PickleballScreensaverView: ScreenSaverView {
         }
         lineGlowComposited = false
         sprites += courtSprites(scale: scale, moving: courtLayerImages == nil)
+        if appearancePreset == .pictureReveal {
+            sprites += RenderProfiler.measure(.floorArt) { revealSprites() }
+        }
         return sprites
     }
+
+    /// Picture Reveal's photos as court-space sprites the compositor maps onto
+    /// the court, so neither a moving camera nor a still one warps them on the
+    /// CPU (the one-context path still draws them with Core Image).
+    private func revealSprites() -> [CompositeSprite] {
+        let size = CGSize(width: PictureReveal.photoSize.width, height: PictureReveal.photoSize.height)
+        guard let transform = RenderCache.quadTransform(size: size, to: courtCorners) else { return [] }
+        return reveal.layerImages().map { layer in
+            CompositeSprite(id: layer.id,
+                            image: CachedImage(image: layer.image,
+                                               rect: CGRect(x: 0, y: 0, width: layer.image.width,
+                                                            height: layer.image.height),
+                                               scale: 1),
+                            frame: .zero, opacity: layer.alpha, band: .floorArt,
+                            zBias: Self.revealOrder[layer.id] ?? 0, transform: transform)
+        }
+    }
+
+    /// Back to front: the outgoing photo, the scratched-through one, the finale.
+    private static let revealOrder: [String: CGFloat] = ["reveal-out": 0, "reveal": 0.01, "reveal-full": 0.02]
 
     /// The scale the composited sprites were last made at, for preparing the
     /// next appearance's; nil until a window (or the bench) composites.
@@ -1073,7 +1096,9 @@ class PickleballScreensaverView: ScreenSaverView {
 
     /// True while a window shows the floor layer: for live floor art, and for
     /// the court surface itself while the camera moves.
-    private var showsFloorLayer: Bool { courtLayerImages == nil || drawsFloorArt }
+    private var showsFloorLayer: Bool {
+        courtLayerImages == nil || (drawsFloorArt && appearancePreset != .pictureReveal)
+    }
 
     /// The floor layer: the court surface while the camera moves (its shadow
     /// is a sprite), then the live floor art.
@@ -1822,7 +1847,8 @@ class PickleballScreensaverView: ScreenSaverView {
             ctx.addPath(Self.closedPath(corners))
             ctx.clip()
             if appearancePreset == .pictureReveal {
-                reveal.draw(ctx, corners: corners, scale: scale)
+                // A window composites the photos as sprites (`revealSprites`).
+                if !compositing { reveal.draw(ctx, corners: corners, scale: scale) }
             } else {
                 art.drawFloor(ctx, preset: appearancePreset, theme: theme, project: proj,
                               courtCorners: corners)
@@ -3342,7 +3368,8 @@ class PickleballScreensaverView: ScreenSaverView {
         sceneLayer.setNeedsDisplay()
 
         var shown = Set<String>()
-        func show(_ id: String, _ image: CachedImage, frame: CGRect? = nil, opacity: CGFloat = 1, z: CGFloat) {
+        func show(_ id: String, _ image: CachedImage, frame: CGRect? = nil, opacity: CGFloat = 1, z: CGFloat,
+                  transform: CATransform3D? = nil) {
             shown.insert(id)
             let l: CALayer
             if let existing = imageLayers[id] {
@@ -3352,6 +3379,12 @@ class PickleballScreensaverView: ScreenSaverView {
                 l.disableImplicitAnimations()
                 l.contentsGravity = .resize
                 l.zPosition = z
+                if transform != nil {
+                    // Its edges are the court's: smooth them as Core Image did.
+                    l.allowsEdgeAntialiasing = true
+                    l.anchorPoint = .zero
+                    l.position = .zero
+                }
                 root.addSublayer(l)
                 imageLayers[id] = l
             }
@@ -3360,8 +3393,15 @@ class PickleballScreensaverView: ScreenSaverView {
                 l.contentsScale = image.scale
                 layerImages[id] = image.image
             }
-            let rect = frame ?? image.rect
-            if l.frame != rect { l.frame = rect }
+            if let transform {
+                // The image's own size at the origin, mapped onto the court.
+                let size = CGRect(origin: .zero, size: image.rect.size)
+                if l.bounds != size { l.bounds = size }
+                if !CATransform3DEqualToTransform(l.transform, transform) { l.transform = transform }
+            } else {
+                let rect = frame ?? image.rect
+                if l.frame != rect { l.frame = rect }
+            }
             let alpha = Float(opacity)
             if l.opacity != alpha { l.opacity = alpha }
             if l.isHidden { l.isHidden = false }
@@ -3369,7 +3409,8 @@ class PickleballScreensaverView: ScreenSaverView {
 
         // The court, its lines and the sky sprites, at the backing scale
         for sprite in prepareComposite(scale: scale) {
-            show(sprite.id, sprite.image, frame: sprite.frame, opacity: sprite.opacity, z: sprite.band.zPosition)
+            show(sprite.id, sprite.image, frame: sprite.frame, opacity: sprite.opacity,
+                 z: sprite.band.zPosition + sprite.zBias, transform: sprite.transform)
         }
         if let court = courtLayerImages {
             show("court", court.court, z: Self.courtZ)
