@@ -221,7 +221,10 @@ bitmap. Projection-keyed path caches follow resize and rotation.
 washes/fibers, and the ink trail. Its noise is independent of simulation
 randomness. `PictureReveal.swift` owns Picture Reveal: a court-space gray mask
 the ball's ground track erases during live play, warped with the photo onto the
-projected court by Core Image (cached per mask revision/projection). A game end
+projected court by Core Image (cached per mask revision/projection). In a window the
+photos are instead composited flat in court space (`layerImages`, recomposed only when
+the mask changes) as `CompositeSprite`s with a `transform` from `RenderCache.quadTransform`,
+so Core Animation does the perspective warp and camera motion costs no CPU. A game end
 shows the full photo; the next game's first contact swaps in a queued photo from
 `PictureProvider` (Picsum), `HelperPictureProvider` (a Photos album exported by
 the Pickleball Photos helper), or `FolderPictureProvider` (security-scoped local
