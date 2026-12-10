@@ -380,7 +380,7 @@ final class HolidayEffects {
     // image reaches 0.30, the highest the line breathes, so the screen's bottom
     // edge is always covered. Below 0.28 of the height from its top it is at
     // full density.
-    private struct FogKey: Equatable { let width: CGFloat; let height: CGFloat; let scale: CGFloat }
+    struct FogKey: Equatable { let width: CGFloat; let height: CGFloat; let scale: CGFloat }
     private var fogKey: FogKey?
     private var fogCache: CachedImage?
 
@@ -388,21 +388,25 @@ final class HolidayEffects {
         let key = FogKey(width: w, height: h, scale: scale)
         if fogKey == key { return fogCache }
         fogKey = key
+        fogCache = Self.makeFog(width: w, height: h, scale: scale)
+        return fogCache
+    }
+
+    /// The fog's image for a view `w` by `h`. Pure, so an appearance switch
+    /// can build it off the main thread.
+    static func makeFog(width w: CGFloat, height h: CGFloat, scale: CGFloat) -> CachedImage? {
         let span = h * 0.28, extent = (h * 0.30 * scale).rounded(.up) / scale
         // A real gradient, made once: full density from `span` below the top
         // down, fading out to the top. (Per frame, 64 flat band fills stood in
         // for it, and their shared edges left bright streak rows.)
         guard let gradient = CGGradient(colorsSpace: RenderCache.sRGB,
-                                        colors: [rgb(0.40, 1, 0.45, 0.16), rgb(0.40, 1, 0.45, 0)] as CFArray,
-                                        locations: [0, 1]) else {
-            fogCache = nil
-            return nil
-        }
-        fogCache = RenderCache.render(CGRect(x: 0, y: 0, width: w, height: extent), scale: scale) { fog in
+                                        colors: [CGColor(red: 0.40, green: 1, blue: 0.45, alpha: 0.16),
+                                                 CGColor(red: 0.40, green: 1, blue: 0.45, alpha: 0)] as CFArray,
+                                        locations: [0, 1]) else { return nil }
+        return RenderCache.render(CGRect(x: 0, y: 0, width: w, height: extent), scale: scale) { fog in
             fog.drawLinearGradient(gradient, start: CGPoint(x: 0, y: extent - span),
                                    end: CGPoint(x: 0, y: extent), options: [.drawsBeforeStartLocation])
         }
-        return fogCache
     }
 
     /// The breathing fog line's height above the bottom of a view `h` tall.
@@ -416,10 +420,60 @@ final class HolidayEffects {
         let h = bounds.height
         let center = CGPoint(x: bounds.minX + holidayHash(i, 31) * bounds.width,
                              y: bounds.minY + (0.15 + 0.85 * holidayHash(i, 32)) * h)
-        return (center, h * (0.03 + 0.06 * holidayHash(i, 33)), 0.05 + 0.04 * sin(time * 0.6 + CGFloat(i)))
+        return (center, Self.bokehRadius(i, height: h), 0.05 + 0.04 * sin(time * 0.6 + CGFloat(i)))
     }
 
-    private struct BokehKey: Equatable { let radius: CGFloat; let scale: CGFloat }
+    private static func bokehRadius(_ i: Int, height h: CGFloat) -> CGFloat {
+        h * (0.03 + 0.06 * holidayHash(i, 33))
+    }
+
+    /// One bokeh disc of radius `r`, centered on the origin.
+    private static func makeBokeh(radius r: CGFloat, scale: CGFloat) -> CachedImage? {
+        RenderCache.render(CGRect(x: -r, y: -r, width: r * 2, height: r * 2), scale: scale) { ctx in
+            ctx.setFillColor(CGColor(red: 1, green: 0.55, blue: 0.75, alpha: 1))
+            ctx.fillEllipse(in: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
+        }
+    }
+
+    struct BokehKey: Equatable { let radius: CGFloat; let scale: CGFloat }
+
+    /// A holiday's sky sprite images, built before an appearance switch so the
+    /// switch frame doesn't (the 4K fog alone is a ~2.5 Mpx gradient).
+    struct PreparedSky {
+        var fog: (key: FogKey, image: CachedImage)?
+        var bokeh: [Int: (key: BokehKey, image: CachedImage)] = [:]
+    }
+
+    /// Builds what `skySprites` would for `holiday` in `bounds` at `scale`.
+    /// Pure: safe off the main thread.
+    static func prepareSky(holiday: Holiday, bounds: CGRect, scale: CGFloat) -> PreparedSky {
+        var sky = PreparedSky()
+        switch holiday {
+        case .valentines:
+            for i in 0..<bokehCount {
+                let r = bokehRadius(i, height: bounds.height)
+                if let image = makeBokeh(radius: r, scale: scale) {
+                    sky.bokeh[i] = (BokehKey(radius: r, scale: scale), image)
+                }
+            }
+        case .halloween:
+            if let image = makeFog(width: bounds.width, height: bounds.height, scale: scale) {
+                sky.fog = (FogKey(width: bounds.width, height: bounds.height, scale: scale), image)
+            }
+        case .christmas, .fourthOfJuly:
+            break
+        }
+        return sky
+    }
+
+    /// Installs prepared sky images; `skySprites` uses them while their keys match.
+    func install(_ sky: PreparedSky) {
+        if let fog = sky.fog {
+            fogKey = fog.key
+            fogCache = fog.image
+        }
+        for (i, bokeh) in sky.bokeh { bokehSprites[i] = bokeh }
+    }
     private var bokehSprites: [Int: (key: BokehKey, image: CachedImage)] = [:]
 
     /// The sky's large translucent parts as images a window composites as
@@ -438,12 +492,7 @@ final class HolidayEffects {
                 if let cached = bokehSprites[i], cached.key == key {
                     image = cached.image
                 } else {
-                    let r = b.radius
-                    guard let made = RenderCache.render(CGRect(x: -r, y: -r, width: r * 2, height: r * 2),
-                                                        scale: scale, { ctx in
-                        ctx.setFillColor(self.rgb(1, 0.55, 0.75))
-                        ctx.fillEllipse(in: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
-                    }) else { continue }
+                    guard let made = Self.makeBokeh(radius: b.radius, scale: scale) else { continue }
                     bokehSprites[i] = (key, made)
                     image = made
                 }
