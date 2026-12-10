@@ -194,6 +194,8 @@ class PickleballScreensaverView: ScreenSaverView {
         let state: AtmosphereState
         let sprites: [Int: CGImage]
         let shadows: [Int: (image: CGImage, pad: CGFloat)]
+        /// The paddle sprites' smaller copies, at the levels the current look uses.
+        var mips: [Int: CGImage] = [:]
         /// The court surface (without its shadow) and lines for `projection`.
         var court: (projection: Projection, scale: CGFloat, surface: CachedImage, lines: CachedImage)?
         /// The clock for `text` at `size` and `scale`.
@@ -231,6 +233,7 @@ class PickleballScreensaverView: ScreenSaverView {
         let rect = bounds
         let scale = lastBaseScale ?? backingScale
         let paddle = Self.paddleImage
+        let mipKeys = Array(paddleMipCache.keys)
         // The court and lines, when the camera is still and they are drawn as
         // images without their shadow (a window); otherwise the switch frame
         // builds them, as before.
@@ -264,6 +267,12 @@ class PickleballScreensaverView: ScreenSaverView {
             }
             var prepared = PreparedAppearance(preset: preset, base: base, baseSize: rect.size, baseScale: scale,
                                               state: state, sprites: sprites, shadows: shadows)
+            for key in mipKeys {
+                if let sprite = sprites[key & 1],
+                   let mip = PickleballScreensaverView.makePaddleMip(sprite, height: key >> 1) {
+                    prepared.mips[key] = mip
+                }
+            }
             if let job = courtWork {
                 let project = { (wx: CGFloat, wz: CGFloat, wy: CGFloat) -> CGPoint in
                     job.camera.point(job.projection, wx, wz, wy)
@@ -320,6 +329,7 @@ class PickleballScreensaverView: ScreenSaverView {
         paddleMipCache.removeAll()
         if let prepared {
             tintedPaddleCache = prepared.sprites
+            paddleMipCache = prepared.mips
             for (key, shadow) in prepared.shadows { paddleShadowCache[key] = shadow }
             // Kept only if the view still has that size, scale and sky;
             // otherwise the next frame draws the background as before.
@@ -1152,8 +1162,8 @@ class PickleballScreensaverView: ScreenSaverView {
     private var lastOverlayScale: CGFloat?
 
     /// The part of every overlay key that a new appearance, size or scale changes.
-    private func overlayCommonKey(_ rect: NSRect, scale: CGFloat) -> String {
-        "\(cacheGeneration)|\(rect.width)x\(rect.height)@\(scale)"
+    private func overlayCommonKey(_ rect: NSRect, scale: CGFloat, generation: Int? = nil) -> String {
+        "\(generation ?? cacheGeneration)|\(rect.width)x\(rect.height)@\(scale)"
     }
 
     private static func clockArea(_ rect: NSRect) -> CGRect {
@@ -1241,28 +1251,40 @@ class PickleballScreensaverView: ScreenSaverView {
     /// while its preparation runs, so the switch frame only installs them.
     /// They read view state (providers, the score), so they are drawn here on
     /// the main thread with the theme swapped in, not on the queue.
-    private var preparedOverlays: (preset: AppearancePreset, rail: (key: String, image: CachedImage?, shadow: CachedImage?)?,
-                                   score: (key: String, image: CachedImage?))?
+    private typealias PreparedOverlays = (preset: AppearancePreset,
+                                          rail: (key: String, image: CachedImage?, shadow: CachedImage?)?,
+                                          score: (key: String, image: CachedImage?)?)
+    private var preparedOverlays: PreparedOverlays?
 
+    /// Draws what `preparedOverlays` lacks for `preset`, or what changed since
+    /// (a point scored, new weather): usually once, on the first waiting frame.
     private func prerenderOverlays(for preset: AppearancePreset, rect: NSRect, scale: CGFloat) {
+        let common = overlayCommonKey(rect, scale: scale, generation: cacheGeneration + 1)
+        let drill = currentDrill()
+        let nextRailKey = railKey(common: common, drill: drill)
+        let nextScoreKey = scoreKey(common: common)
+        var prepared: PreparedOverlays = (preset: preset, rail: nil, score: nil)
+        if let existing = preparedOverlays, existing.preset == preset { prepared = existing }
+        let railStale = prepared.rail?.key != nextRailKey
+        let scoreStale = prepared.score?.key != nextScoreKey
+        guard railStale || scoreStale else { return }
         let savedTheme = theme, savedPreset = appearancePreset
         theme = preset.theme
         appearancePreset = preset
-        cacheGeneration += 1      // the keys as they will be after the switch
         defer {
             theme = savedTheme
             appearancePreset = savedPreset
-            cacheGeneration -= 1
         }
-        let common = overlayCommonKey(rect, scale: scale)
-        let drill = currentDrill()
-        var rail: (key: String, image: CachedImage?, shadow: CachedImage?)?
-        if let key = railKey(common: common, drill: drill) {
-            let made = makeRail(rect: rect, scale: scale, drill: drill)
-            rail = (key, made.image, made.shadow)
+        if railStale {
+            if let nextRailKey {
+                let made = makeRail(rect: rect, scale: scale, drill: drill)
+                prepared.rail = (nextRailKey, made.image, made.shadow)
+            } else {
+                prepared.rail = nil
+            }
         }
-        let key = scoreKey(common: common)
-        preparedOverlays = (preset, rail, (key, makeScore(rect: rect, scale: scale)))
+        if scoreStale { prepared.score = (nextScoreKey, makeScore(rect: rect, scale: scale)) }
+        preparedOverlays = prepared
     }
 
     /// Installs `preparedOverlays` for `preset` (after `cacheGeneration` moved).
@@ -1274,7 +1296,7 @@ class PickleballScreensaverView: ScreenSaverView {
             railSlot.store(image, for: rail.key)
             railShadow = (rail.key, rail.shadow)
         }
-        if let image = prepared.score.image { scoreSlot.store(image, for: prepared.score.key) }
+        if let score = prepared.score, let image = score.image { scoreSlot.store(image, for: score.key) }
     }
 
     private func overlayItems(scale: CGFloat) -> [OverlayItem] {
@@ -1283,9 +1305,7 @@ class PickleballScreensaverView: ScreenSaverView {
         let unit = overlayUnit(rect)
         let common = overlayCommonKey(rect, scale: scale)
         lastOverlayScale = scale
-        if let pending = pendingPreset, preparedOverlays?.preset != pending {
-            prerenderOverlays(for: pending, rect: rect, scale: scale)
-        }
+        if let pending = pendingPreset { prerenderOverlays(for: pending, rect: rect, scale: scale) }
 
         // Widget-style left rail: weather / tournaments cards flowing down from
         // the top margin, with drill-of-the-day pinned to the bottom margin.
@@ -2230,15 +2250,20 @@ class PickleballScreensaverView: ScreenSaverView {
         guard height < full.height / 2 else { return full }
         let key = (facing > 0 ? 0 : 1) | height << 1
         if let cached = paddleMipCache[key] { return cached }
+        guard let image = Self.makePaddleMip(full, height: height) else { return full }
+        paddleMipCache[key] = image
+        return image
+    }
+
+    /// `full` resampled to `height` pixels tall. Pure, for `prepareAppearance`.
+    private static func makePaddleMip(_ full: CGImage, height: Int) -> CGImage? {
         let width = max(1, Int((CGFloat(height * full.width) / CGFloat(full.height)).rounded()))
         guard let bctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                    bytesPerRow: 0, space: RenderCache.sRGB,
-                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return full }
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         bctx.interpolationQuality = .high
         bctx.draw(full, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let image = bctx.makeImage() else { return full }
-        paddleMipCache[key] = image
-        return image
+        return bctx.makeImage()
     }
 
     // Pre-blurred drop-shadow silhouettes of the tinted sprites, made once per
