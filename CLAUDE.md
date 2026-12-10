@@ -157,7 +157,9 @@ is prepared before it is shown: its background, paddle sprites, court surface an
 lines (while the camera is still) and clock are drawn on a background queue by pure
 static builders (`drawBase`, `makePaddleSprite`, `makePaddleShadow`, `drawCourtBody`,
 `drawCourtLines`, `drawClock`, projecting through the `Camera` value) while the current
-look stays up; a prepared image is kept only if its key still matches, and `step` switches once they
+look stays up; the rail and score read view state, so they are drawn on the main thread
+in one of the waiting frames with the new theme swapped in (`prerenderOverlays`); a prepared
+image is kept only if its key still matches, and `step` switches once they
 are ready (`prepareAppearance` / `finishPreparation`); keep those builders free of
 view state. The preview harness and tests have no window and
 draw all passes into one context in `draw(_:)`, through the same caches, sprites
