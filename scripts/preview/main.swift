@@ -517,6 +517,11 @@ if bench {
                     let delta = zip(after, spansBefore).map { $0 &- $1 }
                     switches.append("  its spans: " + line(delta, per: 1, floor: 0.5))
                 }
+                // Where the draw went by pass, so time outside every span is
+                // still placed (keys includes building the composited sprites).
+                let passes = view.lastPassMs
+                switches.append(String(format: "  its passes: base %.2f, sky %.2f, scene %.2f, keys %.2f, overlay %.2f",
+                                       passes[0], passes[1], passes[2], passes[3], passes[4]))
             }
             if frame > 0 {
                 for (i, v) in view.lastPassMs.enumerated() { passTotals[i] += v }

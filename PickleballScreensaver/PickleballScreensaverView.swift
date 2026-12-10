@@ -200,6 +200,10 @@ class PickleballScreensaverView: ScreenSaverView {
         var court: (projection: Projection, scale: CGFloat, surface: CachedImage, lines: CachedImage)?
         /// The clock for `text` at `size` and `scale`.
         var clock: (size: CGSize, scale: CGFloat, text: String, image: CachedImage)?
+        /// The court's drop shadow sprite for `projection` (a window only).
+        var courtShadow: (projection: Projection, scale: CGFloat, image: CachedImage)?
+        /// The holiday's sky sprites (a window only).
+        var sky: HolidayEffects.PreparedSky?
     }
 
     fileprivate final class PreparationBox {
@@ -251,7 +255,19 @@ class PickleballScreensaverView: ScreenSaverView {
             let text = clockStrings(at: previewDate ?? Date())
             clockJob = (overlayScale, text.time, text.date)
         }
-        let courtWork = courtJob, clockWork = clockJob
+        // The court's shadow sprite and the holiday's sky sprites, when a
+        // window composites them; else they are drawn with the court and sky.
+        var shadowJob: (projection: Projection, quad: CGPath, height: CGFloat, scale: CGFloat)?
+        var skyJob: (holiday: Holiday, bounds: CGRect, scale: CGFloat)?
+        if let compositeScale = lastCompositeScale {
+            if !courtSlot.bypassed {
+                shadowJob = (projection, Self.closedPath(courtCorners), bounds.height, compositeScale)
+            }
+            if let h = preset.holiday, Self.showsHolidaySky(preset: preset, theme: theme) {
+                skyJob = (h, bounds, compositeScale)
+            }
+        }
+        let courtWork = courtJob, clockWork = clockJob, shadowWork = shadowJob, skyWork = skyJob
         Self.prepareQueue.async {
             let base = RenderCache.render(rect, scale: scale) {
                 PickleballScreensaverView.drawBase($0, rect: rect, theme: theme, preset: preset, state: state)
@@ -299,6 +315,14 @@ class PickleballScreensaverView: ScreenSaverView {
                }) {
                 prepared.clock = (rect.size, job.scale, job.time + "|" + job.date, clock)
             }
+            if let job = shadowWork,
+               let shadow = PickleballScreensaverView.makeCourtShadow(job.quad, viewHeight: job.height, preset: preset,
+                                                                      scale: job.scale, draft: false) {
+                prepared.courtShadow = (job.projection, job.scale, shadow)
+            }
+            if let job = skyWork {
+                prepared.sky = HolidayEffects.prepareSky(holiday: job.holiday, bounds: job.bounds, scale: job.scale)
+            }
             box.put(prepared)
         }
     }
@@ -345,6 +369,12 @@ class PickleballScreensaverView: ScreenSaverView {
                 courtSlot.store(court.surface, for: CourtSurfaceKey(court: key, shadow: false))
                 courtLinesSlot.store(court.lines, for: key)
             }
+            if let shadow = prepared.courtShadow, shadow.projection == projection {
+                let key = CourtKey(generation: cacheGeneration, scale: shadow.scale, projection: shadow.projection)
+                courtShadowSlot.store(shadow.image, for: CourtShadowKey(court: key, draft: false))
+            }
+            // Kept by their own keys (the view's size and scale).
+            if let sky = prepared.sky { holiday.install(sky) }
             if let clock = prepared.clock, clock.size == bounds.size,
                clock.text == clockText(at: previewDate ?? Date()) {
                 clockSlot.store(clock.image, for: overlayCommonKey(bounds, scale: clock.scale) + "|" + clock.text)
@@ -991,15 +1021,22 @@ class PickleballScreensaverView: ScreenSaverView {
     /// court's shadow, and while the camera moves the line glow.
     /// Call once per frame, before the passes draw.
     private func prepareComposite(scale: CGFloat) -> [CompositeSprite] {
+        lastCompositeScale = scale
         courtLayerImages = courtImages(scale: scale, shadow: false)
         var sprites = [CompositeSprite]()
         if drawsHolidaySky, let h = appearancePreset.holiday {
-            sprites += holiday.skySprites(holiday: h, bounds: bounds, scale: scale)
+            sprites += RenderProfiler.measure(.skySprites) {
+                holiday.skySprites(holiday: h, bounds: bounds, scale: scale)
+            }
         }
         lineGlowComposited = false
         sprites += courtSprites(scale: scale, moving: courtLayerImages == nil)
         return sprites
     }
+
+    /// The scale the composited sprites were last made at, for preparing the
+    /// next appearance's; nil until a window (or the bench) composites.
+    private var lastCompositeScale: CGFloat?
 
     /// True while the camera moves and the court lines' glow is a sprite, so
     /// the scene pass strokes the lines without it.
@@ -1806,15 +1843,20 @@ class PickleballScreensaverView: ScreenSaverView {
     /// device scale (`draft`) it costs a fraction of the quarter-scale one; the
     /// wide blur hides the difference in motion.
     private func courtShadowImage(key: CourtKey, quad: CGPath, draft: Bool) -> CachedImage? {
-        let shadowAlpha: CGFloat = appearancePreset == .inkPaper ? 0.18
-            : appearancePreset == .sunFadedRecLeague ? 0.30 : 0.85
-        return courtShadowSlot.image(for: CourtShadowKey(court: key, draft: draft)) {
-            RenderCache.shadow(of: quad,
-                               offset: CGSize(width: bounds.height * 0.008, height: -bounds.height * 0.022),
-                               blur: bounds.height * 0.05,
-                               color: CGColor(red: 0, green: 0, blue: 0, alpha: shadowAlpha),
-                               scale: max(0.05, key.scale / (draft ? 8 : 4)))
+        courtShadowSlot.image(for: CourtShadowKey(court: key, draft: draft)) {
+            Self.makeCourtShadow(quad, viewHeight: bounds.height, preset: appearancePreset,
+                                 scale: key.scale, draft: draft)
         }
+    }
+
+    /// The court quad's drop shadow, for a view `viewHeight` tall. Pure, so an
+    /// appearance switch can build it off the main thread.
+    private static func makeCourtShadow(_ quad: CGPath, viewHeight h: CGFloat, preset: AppearancePreset,
+                                        scale: CGFloat, draft: Bool) -> CachedImage? {
+        let alpha: CGFloat = preset == .inkPaper ? 0.18 : preset == .sunFadedRecLeague ? 0.30 : 0.85
+        return RenderCache.shadow(of: quad, offset: CGSize(width: h * 0.008, height: -h * 0.022),
+                                  blur: h * 0.05, color: CGColor(red: 0, green: 0, blue: 0, alpha: alpha),
+                                  scale: max(0.05, scale / (draft ? 8 : 4)))
     }
 
     /// Drop shadow (unless `shadow` is false), surface, service boxes, grain

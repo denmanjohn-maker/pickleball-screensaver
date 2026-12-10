@@ -318,7 +318,7 @@ extension CALayer {
 /// when it is drawn directly; paddles contain their shadow and sprite draws),
 /// so they don't add up to the pass totals.
 enum RenderSpan: Int, CaseIterable {
-    case background, holidaySky, holidayFog, weather, ghosts
+    case background, holidaySky, holidayFog, skySprites, weather, ghosts
     case courtImages, court, courtShadow, floorArt, courtLines, candyCane
     case bursts, ballShadow, trail, halos, paddles, paddleShadow, paddleSprite, ball, net, netDecor
     case overlayKeys, overlayRail, overlayRailShadow, overlayRows, overlayScore, overlayClock, overlayScanlines
@@ -328,6 +328,7 @@ enum RenderSpan: Int, CaseIterable {
         case .background: return "background"
         case .holidaySky: return "holiday-sky"
         case .holidayFog: return "fog"
+        case .skySprites: return "sky-sprites"
         case .weather: return "weather"
         case .ghosts: return "ghosts"
         case .courtImages: return "court-images"

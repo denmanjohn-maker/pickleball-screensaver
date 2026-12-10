@@ -153,10 +153,12 @@ floor layer draws the court surface (and any floor art), the scene pass strokes 
 lines, and the glow themes' line glow becomes a reduced-resolution `CompositeSprite`
 the compositor stretches. The court's drop shadow is always such a sprite in a
 window, never part of the court image (`courtSprites`). A new appearance in a window
-is prepared before it is shown: its background, paddle sprites, court surface and
-lines (while the camera is still) and clock are drawn on a background queue by pure
-static builders (`drawBase`, `makePaddleSprite`, `makePaddleShadow`, `drawCourtBody`,
-`drawCourtLines`, `drawClock`, projecting through the `Camera` value) while the current
+is prepared before it is shown: its background, paddle sprites, court surface,
+lines and shadow sprite (while the camera is still), sky sprites (Halloween's fog,
+Valentine's bokeh) and clock are drawn on a background queue by pure static builders
+(`drawBase`, `makePaddleSprite`, `makePaddleShadow`, `drawCourtBody`, `drawCourtLines`,
+`makeCourtShadow`, `HolidayEffects.prepareSky`, `drawClock`, projecting through the
+`Camera` value) while the current
 look stays up; the rail and score read view state, so they are drawn on the main thread
 in one of the waiting frames with the new theme swapped in (`prerenderOverlays`); a prepared
 image is kept only if its key still matches, and `step` switches once they
