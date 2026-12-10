@@ -153,9 +153,11 @@ floor layer draws the court surface (and any floor art), the scene pass strokes 
 lines, and the glow themes' line glow becomes a reduced-resolution `CompositeSprite`
 the compositor stretches. The court's drop shadow is always such a sprite in a
 window, never part of the court image (`courtSprites`). A new appearance in a window
-is prepared before it is shown: its background and paddle sprites are drawn on a
-background queue by pure static builders (`drawBase`, `makePaddleSprite`,
-`makePaddleShadow`) while the current look stays up, and `step` switches once they
+is prepared before it is shown: its background, paddle sprites, court surface and
+lines (while the camera is still) and clock are drawn on a background queue by pure
+static builders (`drawBase`, `makePaddleSprite`, `makePaddleShadow`, `drawCourtBody`,
+`drawCourtLines`, `drawClock`, projecting through the `Camera` value) while the current
+look stays up; a prepared image is kept only if its key still matches, and `step` switches once they
 are ready (`prepareAppearance` / `finishPreparation`); keep those builders free of
 view state. The preview harness and tests have no window and
 draw all passes into one context in `draw(_:)`, through the same caches, sprites

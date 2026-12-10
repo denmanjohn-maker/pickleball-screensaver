@@ -194,6 +194,10 @@ class PickleballScreensaverView: ScreenSaverView {
         let state: AtmosphereState
         let sprites: [Int: CGImage]
         let shadows: [Int: (image: CGImage, pad: CGFloat)]
+        /// The court surface (without its shadow) and lines for `projection`.
+        var court: (projection: Projection, scale: CGFloat, surface: CachedImage, lines: CachedImage)?
+        /// The clock for `text` at `size` and `scale`.
+        var clock: (size: CGSize, scale: CGFloat, text: String, image: CachedImage)?
     }
 
     fileprivate final class PreparationBox {
@@ -227,6 +231,24 @@ class PickleballScreensaverView: ScreenSaverView {
         let rect = bounds
         let scale = lastBaseScale ?? backingScale
         let paddle = Self.paddleImage
+        // The court and lines, when the camera is still and they are drawn as
+        // images without their shadow (a window); otherwise the switch frame
+        // builds them, as before.
+        var courtJob: (projection: Projection, camera: Camera, corners: [CGPoint], scale: CGFloat,
+                       surfaceArea: CGRect, linesArea: CGRect, glowBlur: CGFloat)?
+        if let request = lastCourtRequest, !request.shadow, !courtSlot.bypassed {
+            let corners = courtCorners
+            let blur = bounds.height * 0.012 * theme.glowStrength
+            courtJob = (projection, camera, corners, request.scale, region(corners, margin: 2),
+                        region(corners, margin: blur * 2.5 + 4), blur)
+        }
+        // The clock, for the minute it is now.
+        var clockJob: (scale: CGFloat, time: String, date: String)?
+        if let overlayScale = lastOverlayScale {
+            let text = clockStrings(at: previewDate ?? Date())
+            clockJob = (overlayScale, text.time, text.date)
+        }
+        let courtWork = courtJob, clockWork = clockJob
         Self.prepareQueue.async {
             let base = RenderCache.render(rect, scale: scale) {
                 PickleballScreensaverView.drawBase($0, rect: rect, theme: theme, preset: preset, state: state)
@@ -240,8 +262,35 @@ class PickleballScreensaverView: ScreenSaverView {
                     shadows[key] = PickleballScreensaverView.makePaddleShadow(sprite)
                 }
             }
-            box.put(PreparedAppearance(preset: preset, base: base, baseSize: rect.size, baseScale: scale,
-                                       state: state, sprites: sprites, shadows: shadows))
+            var prepared = PreparedAppearance(preset: preset, base: base, baseSize: rect.size, baseScale: scale,
+                                              state: state, sprites: sprites, shadows: shadows)
+            if let job = courtWork {
+                let project = { (wx: CGFloat, wz: CGFloat, wy: CGFloat) -> CGPoint in
+                    job.camera.point(job.projection, wx, wz, wy)
+                }
+                let decor = HolidayEffects()
+                let surface = RenderCache.render(job.surfaceArea, scale: job.scale) {
+                    PickleballScreensaverView.drawCourtBody($0, corners: job.corners, theme: theme, preset: preset,
+                                                            decor: decor, project: project)
+                }
+                let lines = RenderCache.render(job.linesArea, scale: job.scale) {
+                    PickleballScreensaverView.drawCourtLines($0, corners: job.corners, theme: theme, glow: true,
+                                                             glowBlur: job.glowBlur, glowClip: job.linesArea,
+                                                             project: project)
+                }
+                if let surface, let lines {
+                    prepared.court = (job.projection, job.scale, surface, lines)
+                }
+            }
+            if let job = clockWork,
+               let clock = RenderCache.render(PickleballScreensaverView.clockArea(rect), scale: job.scale, {
+                   PickleballScreensaverView.drawClock($0, rect: rect, time: job.time, date: job.date,
+                                                       theme: theme, preset: preset,
+                                                       mask: { PickleballScreensaverView.makeTextMask($0, size: $1, scale: $2) })
+               }) {
+                prepared.clock = (rect.size, job.scale, job.time + "|" + job.date, clock)
+            }
+            box.put(prepared)
         }
     }
 
@@ -279,6 +328,17 @@ class PickleballScreensaverView: ScreenSaverView {
                                                   scale: prepared.baseScale, period: prepared.state.period,
                                                   condition: prepared.state.condition))
             }
+            // Kept only if the camera hasn't moved since, as the clock only
+            // for the same size and minute; the next frame asks for these keys.
+            if let court = prepared.court, court.projection == projection {
+                let key = CourtKey(generation: cacheGeneration, scale: court.scale, projection: court.projection)
+                courtSlot.store(court.surface, for: CourtSurfaceKey(court: key, shadow: false))
+                courtLinesSlot.store(court.lines, for: key)
+            }
+            if let clock = prepared.clock, clock.size == bounds.size,
+               clock.text == clockText(at: previewDate ?? Date()) {
+                clockSlot.store(clock.image, for: overlayCommonKey(bounds, scale: clock.scale) + "|" + clock.text)
+            }
         }
         setNeedsDisplay(bounds)
     }
@@ -314,17 +374,22 @@ class PickleballScreensaverView: ScreenSaverView {
 
     /// The formatted time and date, re-formatted only when the minute (or the
     /// formatter) changes rather than twice every frame.
-    private var clockTextCache: (minute: Int, formatter: ObjectIdentifier, text: String)?
+    private var clockTextCache: (minute: Int, formatter: ObjectIdentifier, time: String, date: String)?
 
     private func clockText(at now: Date) -> String {
+        let text = clockStrings(at: now)
+        return text.time + "|" + text.date
+    }
+
+    private func clockStrings(at now: Date) -> (time: String, date: String) {
         let minute = Int((now.timeIntervalSince1970 / 60).rounded(.down))
         let formatter = ObjectIdentifier(timeFmt)
         if let cached = clockTextCache, cached.minute == minute, cached.formatter == formatter {
-            return cached.text
+            return (cached.time, cached.date)
         }
-        let text = timeFmt.string(from: now) + "|" + dayFmt.string(from: now)
-        clockTextCache = (minute, formatter, text)
-        return text
+        let time = timeFmt.string(from: now), date = dayFmt.string(from: now)
+        clockTextCache = (minute, formatter, time, date)
+        return (time, date)
     }
 
     private var timeFmt = PickleballScreensaverView.overlayFormatter("h:mm a")
@@ -466,19 +531,41 @@ class PickleballScreensaverView: ScreenSaverView {
     private lazy var camR: F3 = camF.cross(F3(l: 0, w: 0, y: 1)).normalized
     private lazy var camU: F3 = camR.cross(camF)
 
-    private func toFeet(_ wx: CGFloat, _ wz: CGFloat, _ wy: CGFloat, cos c: CGFloat, sin s: CGFloat) -> F3 {
-        let l = (wz - 0.5) * ftPerZ, w = wx * ftPerX
-        guard s != 0 || c != 1 else { return F3(l: l, w: w, y: wy * ftPerY) }
-        // Turntable yaw about the court center spins the whole scene coherently
-        return F3(l: l * c - w * s, w: l * s + w * c, y: wy * ftPerY)
+    /// The camera as a value, so a background queue can project points
+    /// (`prepareAppearance`) without touching the view.
+    fileprivate struct Camera {
+        let pos: F3, forward: F3, right: F3, up: F3
+        let ftPerX: CGFloat, ftPerY: CGFloat, ftPerZ: CGFloat
+
+        func toFeet(_ wx: CGFloat, _ wz: CGFloat, _ wy: CGFloat, cos c: CGFloat, sin s: CGFloat) -> F3 {
+            let l = (wz - 0.5) * ftPerZ, w = wx * ftPerX
+            guard s != 0 || c != 1 else { return F3(l: l, w: w, y: wy * ftPerY) }
+            // Turntable yaw about the court center spins the whole scene coherently
+            return F3(l: l * c - w * s, w: l * s + w * c, y: wy * ftPerY)
+        }
+
+        // Normalized image-plane coords (x, y) and camera depth for a world point
+        func unit(_ wx: CGFloat, _ wz: CGFloat, _ wy: CGFloat,
+                  cos c: CGFloat, sin s: CGFloat) -> (x: CGFloat, y: CGFloat, depth: CGFloat) {
+            let p = toFeet(wx, wz, wy, cos: c, sin: s) - pos
+            let d = p.dot(forward)
+            return (p.dot(right) / d, p.dot(up) / d, d)
+        }
+
+        /// The view point of a world point under projection `p`.
+        func point(_ p: Projection, _ wx: CGFloat, _ wz: CGFloat, _ wy: CGFloat) -> CGPoint {
+            let u = unit(wx, wz, wy, cos: p.cosYaw, sin: p.sinYaw)
+            return CGPoint(x: p.midX + (p.xOff + p.focal * u.x - p.midX) * p.cameraScale,
+                           y: p.midY + (p.yOff + p.focal * u.y - p.midY) * p.cameraScale)
+        }
     }
+    private lazy var camera = Camera(pos: camPos, forward: camF, right: camR, up: camU,
+                                     ftPerX: ftPerX, ftPerY: ftPerY, ftPerZ: ftPerZ)
 
     // Normalized image-plane coords (x, y) and camera depth for a world point
     private func unitProj(_ wx: CGFloat, _ wz: CGFloat, _ wy: CGFloat,
                           cos c: CGFloat, sin s: CGFloat) -> (x: CGFloat, y: CGFloat, depth: CGFloat) {
-        let p = toFeet(wx, wz, wy, cos: c, sin: s) - camPos
-        let d = p.dot(camF)
-        return (p.dot(camR) / d, p.dot(camU) / d, d)
+        camera.unit(wx, wz, wy, cos: c, sin: s)
     }
 
     private func unitProj(_ wx: CGFloat, _ wz: CGFloat, _ wy: CGFloat) -> (x: CGFloat, y: CGFloat, depth: CGFloat) {
@@ -553,7 +640,7 @@ class PickleballScreensaverView: ScreenSaverView {
 
     /// Everything `proj` needs, computed once per camera change instead of on
     /// each of the hundreds of projections in a frame.
-    private struct Projection: Equatable {
+    fileprivate struct Projection: Equatable {
         var size: CGSize
         var yaw: CGFloat
         var cameraScale: CGFloat
@@ -587,10 +674,7 @@ class PickleballScreensaverView: ScreenSaverView {
     }
 
     private func proj(_ wx: CGFloat, _ wz: CGFloat, _ wy: CGFloat) -> CGPoint {
-        let p = projection
-        let u = unitProj(wx, wz, wy, cos: p.cosYaw, sin: p.sinYaw)
-        return CGPoint(x: p.midX + (p.xOff + p.focal * u.x - p.midX) * p.cameraScale,
-                       y: p.midY + (p.yOff + p.focal * u.y - p.midY) * p.cameraScale)
+        camera.point(projection, wx, wz, wy)
     }
 
     private func proj(_ v: Vec3) -> CGPoint { proj(v.x, v.z, v.y) }
@@ -1061,6 +1145,17 @@ class PickleballScreensaverView: ScreenSaverView {
     private let scoreSlot = ImageSlot<String>()
     private let bannerSlot = ImageSlot<String>()
     private let clockSlot = ImageSlot<String>()
+    /// The scale the overlays were last built at, for `prepareAppearance`.
+    private var lastOverlayScale: CGFloat?
+
+    /// The part of every overlay key that a new appearance, size or scale changes.
+    private func overlayCommonKey(_ rect: NSRect, scale: CGFloat) -> String {
+        "\(cacheGeneration)|\(rect.width)x\(rect.height)@\(scale)"
+    }
+
+    private static func clockArea(_ rect: NSRect) -> CGRect {
+        CGRect(x: rect.width * 0.40, y: 0, width: rect.width * 0.60, height: overlayUnit(of: rect) * 0.32)
+    }
     private let scanlineSlot = ImageSlot<String>()
     private let statsSlot = ImageSlot<String>()
 
@@ -1071,7 +1166,8 @@ class PickleballScreensaverView: ScreenSaverView {
         var items: [OverlayItem] = []
         let rect = bounds
         let unit = overlayUnit(rect)
-        let common = "\(cacheGeneration)|\(rect.width)x\(rect.height)@\(scale)"
+        let common = overlayCommonKey(rect, scale: scale)
+        lastOverlayScale = scale
 
         // Widget-style left rail: weather / tournaments cards flowing down from
         // the top margin, with drill-of-the-day pinned to the bottom margin.
@@ -1113,7 +1209,7 @@ class PickleballScreensaverView: ScreenSaverView {
                                                          color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.22),
                                                          scale: max(0.05, scale / 4))
                     else { return nil }
-                    if self.layerMode { return small }
+                    if self.compositing { return small }
                     // One context (previews, tests, the bench) has no compositor:
                     // stretch it once here, so each frame is an unscaled blit.
                     return RenderCache.render(small.rect, scale: scale) { ctx in
@@ -1179,7 +1275,7 @@ class PickleballScreensaverView: ScreenSaverView {
         // Clock (bottom-right corner)
         let now = previewDate ?? Date()
         let clockKey = common + "|" + clockText(at: now)
-        let clockArea = CGRect(x: rect.width * 0.40, y: 0, width: rect.width * 0.60, height: unit * 0.32)
+        let clockArea = Self.clockArea(rect)
         if let image = clockSlot.image(for: clockKey, make: {
             RenderProfiler.measure(.overlayClock) {
                 RenderCache.render(clockArea, scale: scale) { self.drawCourtClock(ctx: $0, rect: rect, now: now) }
@@ -1495,6 +1591,9 @@ class PickleballScreensaverView: ScreenSaverView {
         return r.intersection(bounds.insetBy(dx: -2, dy: -2))
     }
 
+    /// The scale and shadow of the last court images asked for, for `prepareAppearance`.
+    private var lastCourtRequest: (scale: CGFloat, shadow: Bool)?
+
     private var courtShadowMargin: CGFloat { bounds.height * 0.11 + 4 }
     private var glowBlur: CGFloat { bounds.height * 0.012 * theme.glowStrength }
 
@@ -1507,6 +1606,7 @@ class PickleballScreensaverView: ScreenSaverView {
     }
 
     private func makeCourtImages(scale: CGFloat, shadow: Bool) -> (court: CachedImage, lines: CachedImage)? {
+        lastCourtRequest = (scale, shadow)
         let key = courtKey(scale: scale)
         let corners = courtCorners
         let court = courtSlot.image(for: CourtSurfaceKey(court: key, shadow: shadow), settle: true) {
@@ -1640,6 +1740,18 @@ class PickleballScreensaverView: ScreenSaverView {
                 }
             }
         }
+        Self.drawCourtBody(ctx, corners: corners, theme: theme, preset: appearancePreset,
+                           decor: holiday, project: proj)
+    }
+
+    /// The court surface without its shadow: fills, service boxes, grain, and
+    /// the decals that never move. Pure, so `prepareAppearance` can run it off
+    /// the main thread (with its own `decor`, since a holiday's static decals
+    /// read no state).
+    private static func drawCourtBody(_ ctx: CGContext, corners: [CGPoint], theme: Theme,
+                                      preset: AppearancePreset, decor: HolidayEffects,
+                                      project proj: (CGFloat, CGFloat, CGFloat) -> CGPoint) {
+        let quad = closedPath(corners)
         fillQuad(ctx, corners[0], corners[1], corners[2], corners[3], color: theme.courtSurface)
 
         // Service boxes (kitchen between kitchenNearZ..kitchenFarZ keeps the surface color)
@@ -1679,12 +1791,12 @@ class PickleballScreensaverView: ScreenSaverView {
         }
         ctx.strokePath()
 
-        if appearancePreset == .inkPaper {
-            ArtTextures.drawCourt(ctx, theme: theme, project: proj)
+        if preset == .inkPaper {
+            ArtTextures.drawCourt(ctx, theme: theme, project: { proj($0.x, $0.z, $0.y) })
         }
         // Holiday decals that never move are part of the cached surface
-        if let h = appearancePreset.holiday {
-            holiday.drawCourtDecor(ctx, holiday: h, project: proj, live: false)
+        if let h = preset.holiday {
+            decor.drawCourtDecor(ctx, holiday: h, project: { proj($0.x, $0.z, $0.y) }, live: false)
         }
         ctx.restoreGState()
     }
@@ -1692,17 +1804,25 @@ class PickleballScreensaverView: ScreenSaverView {
     /// Court lines — under black light they glow, one blur pass for the whole
     /// group so the cost stays flat.
     private func drawCourtLines(_ ctx: CGContext, corners: [CGPoint], glow: Bool = true) {
+        Self.drawCourtLines(ctx, corners: corners, theme: theme, glow: glow, glowBlur: glowBlur,
+                            glowClip: region(corners, margin: glowBlur * 2.5 + 4), project: proj)
+    }
+
+    /// Pure, like `drawCourtBody`. `glowClip` bounds the glow's transparency layer.
+    private static func drawCourtLines(_ ctx: CGContext, corners: [CGPoint], theme: Theme, glow: Bool,
+                                       glowBlur: CGFloat, glowClip: CGRect,
+                                       project: (CGFloat, CGFloat, CGFloat) -> CGPoint) {
         let glows = glow && theme.glowStrength > 0
         if glows {
             ctx.saveGState()
             // A transparency layer covers the whole clip, and its shadow blurs
             // all of it: bound it to the lines and their glow. (Drawn directly
             // while the camera moves, the clip would otherwise be the screen.)
-            ctx.clip(to: region(corners, margin: glowBlur * 2.5 + 4))
+            ctx.clip(to: glowClip)
             ctx.setShadow(offset: .zero, blur: glowBlur, color: theme.courtLine)
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         }
-        strokeCourtLines(ctx, corners: corners)
+        strokeCourtLines(ctx, corners: corners, theme: theme, project: project)
         if glows {
             ctx.endTransparencyLayer()
             ctx.restoreGState()
@@ -1711,6 +1831,11 @@ class PickleballScreensaverView: ScreenSaverView {
 
     /// The court lines' strokes, without their glow.
     private func strokeCourtLines(_ ctx: CGContext, corners: [CGPoint]) {
+        Self.strokeCourtLines(ctx, corners: corners, theme: theme, project: proj)
+    }
+
+    private static func strokeCourtLines(_ ctx: CGContext, corners: [CGPoint], theme: Theme,
+                                         project proj: (CGFloat, CGFloat, CGFloat) -> CGPoint) {
         let kitchenNearZ = Court.kitchenNearZ, kitchenFarZ = Court.kitchenFarZ
         ctx.setStrokeColor(theme.courtLine)
         ctx.setLineWidth(2.5)
@@ -1819,7 +1944,7 @@ class PickleballScreensaverView: ScreenSaverView {
         ctx.setStrokeColor(theme.netPost)
         ctx.setLineWidth(w)
         ctx.setLineCap(.round)
-        line(ctx, from: base, to: top)
+        Self.line(ctx, from: base, to: top)
         ctx.setLineCap(.butt)
     }
 
@@ -2208,7 +2333,8 @@ class PickleballScreensaverView: ScreenSaverView {
 
     private struct Rail { var x, width, pad, corner, gap: CGFloat }
 
-    private func overlayUnit(_ rect: NSRect) -> CGFloat { min(rect.height, rect.width / 1.6) }
+    private func overlayUnit(_ rect: NSRect) -> CGFloat { Self.overlayUnit(of: rect) }
+    private static func overlayUnit(of rect: NSRect) -> CGFloat { min(rect.height, rect.width / 1.6) }
 
     private func railMetrics(_ rect: NSRect) -> Rail {
         let unit = overlayUnit(rect)
@@ -2221,6 +2347,11 @@ class PickleballScreensaverView: ScreenSaverView {
 
     // SF Rounded variant of the system font; falls back to plain SF
     private func roundedFont(_ size: CGFloat, _ weight: NSFont.Weight, monoDigits: Bool = false) -> NSFont {
+        Self.makeRoundedFont(size, weight, monoDigits: monoDigits)
+    }
+
+    private static func makeRoundedFont(_ size: CGFloat, _ weight: NSFont.Weight,
+                                        monoDigits: Bool = false) -> NSFont {
         let base = monoDigits ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
                               : NSFont.systemFont(ofSize: size, weight: weight)
         guard let desc = base.fontDescriptor.withDesign(.rounded),
@@ -2300,7 +2431,17 @@ class PickleballScreensaverView: ScreenSaverView {
     // MARK: - Clock (bottom-right corner, no card)
 
     private func drawCourtClock(ctx: CGContext, rect: NSRect, now: Date) {
-        let unit = overlayUnit(rect)
+        let text = clockStrings(at: now)
+        Self.drawClock(ctx, rect: rect, time: text.time, date: text.date, theme: theme,
+                       preset: appearancePreset, mask: gradientTextMask)
+    }
+
+    /// Pure, like `drawGradientText`, so `prepareAppearance` can draw the clock
+    /// off the main thread.
+    private static func drawClock(_ ctx: CGContext, rect: NSRect, time: String, date: String, theme: Theme,
+                                  preset: AppearancePreset,
+                                  mask: (NSAttributedString, CGSize, CGFloat) -> CGImage?) {
+        let unit = overlayUnit(of: rect)
         // Monoton (the download page's brand face) is far wider than SF, so the
         // time is set a little smaller and the date a little larger than before
         // to keep its thin inline strokes legible.
@@ -2309,25 +2450,30 @@ class PickleballScreensaverView: ScreenSaverView {
         let dSize = unit * (usesBrand ? 0.026 : 0.023)
         let margin = unit * 0.05
 
-        let timeAS = NSAttributedString(string: timeFmt.string(from: now),
-                                        attributes: brandAttrs(tSize, .bold, monoDigits: true))
-        let dateAS = NSAttributedString(string: dayFmt.string(from: now),
-                                        attributes: brandAttrs(dSize, .semibold))
+        let timeAS = NSAttributedString(string: time,
+                                        attributes: brandAttrs(tSize, .bold, monoDigits: true, theme: theme))
+        let dateAS = NSAttributedString(string: date,
+                                        attributes: brandAttrs(dSize, .semibold, theme: theme))
         let timeSz = timeAS.size(), dateSz = dateAS.size()
 
         let dateY = margin
         let timeY = dateY + dSize * (usesBrand ? 1.7 : 1.5)
         drawGradientText(ctx, dateAS, at: CGPoint(x: rect.width - margin - dateSz.width, y: dateY),
-                         alpha: 0.80, glowBlur: dSize * 0.24)
+                         alpha: 0.80, glowBlur: dSize * 0.24, theme: theme, preset: preset, mask: mask)
         drawGradientText(ctx, timeAS, at: CGPoint(x: rect.width - margin - timeSz.width, y: timeY),
-                         alpha: 1, glowBlur: tSize * 0.24)
+                         alpha: 1, glowBlur: tSize * 0.24, theme: theme, preset: preset, mask: mask)
     }
 
     /// Monoton with the site's 0.04em tracking; SF Rounded when it isn't available.
     private func brandAttrs(_ size: CGFloat, _ fallbackWeight: NSFont.Weight,
                             monoDigits: Bool = false) -> [NSAttributedString.Key: Any] {
+        Self.brandAttrs(size, fallbackWeight, monoDigits: monoDigits, theme: theme)
+    }
+
+    private static func brandAttrs(_ size: CGFloat, _ fallbackWeight: NSFont.Weight, monoDigits: Bool = false,
+                                   theme: Theme) -> [NSAttributedString.Key: Any] {
         guard let font = BrandFont.font(size) else {
-            return [.font: roundedFont(size, fallbackWeight, monoDigits: monoDigits),
+            return [.font: makeRoundedFont(size, fallbackWeight, monoDigits: monoDigits),
                     .foregroundColor: theme.textPrimary]
         }
         return [.font: font, .kern: size * 0.04, .foregroundColor: theme.textPrimary]
@@ -2341,6 +2487,14 @@ class PickleballScreensaverView: ScreenSaverView {
         let fontSize = (string.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize ?? 0
         let key = "\(string.string)|\(fontSize)|\(scale)"
         if let cached = gradientMaskCache[key] { return cached }
+        guard let image = Self.makeTextMask(string, size: size, scale: scale) else { return nil }
+        if gradientMaskCache.count > 8 { gradientMaskCache.removeAll() }
+        gradientMaskCache[key] = image
+        return image
+    }
+
+    /// `gradientTextMask` without the cache, for any thread.
+    private static func makeTextMask(_ string: NSAttributedString, size: CGSize, scale: CGFloat) -> CGImage? {
         let w = Int(ceil(size.width * scale)), h = Int(ceil(size.height * scale))
         guard w > 0, h > 0,
               let bmp = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
@@ -2356,10 +2510,7 @@ class PickleballScreensaverView: ScreenSaverView {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: bmp, flipped: false)
         white.draw(at: .zero)
         NSGraphicsContext.restoreGraphicsState()
-        guard let image = bmp.makeImage() else { return nil }
-        if gradientMaskCache.count > 8 { gradientMaskCache.removeAll() }
-        gradientMaskCache[key] = image
-        return image
+        return bmp.makeImage()
     }
 
     /// Draws `string` filled with the theme's left-to-right clock gradient and
@@ -2367,6 +2518,15 @@ class PickleballScreensaverView: ScreenSaverView {
     /// like the download page's brand title.
     private func drawGradientText(_ ctx: CGContext, _ string: NSAttributedString, at origin: CGPoint,
                                   alpha: CGFloat, glowBlur: CGFloat) {
+        Self.drawGradientText(ctx, string, at: origin, alpha: alpha, glowBlur: glowBlur,
+                              theme: theme, preset: appearancePreset, mask: gradientTextMask)
+    }
+
+    /// Pure: `mask` makes the text's coverage mask (cached on the main thread).
+    private static func drawGradientText(_ ctx: CGContext, _ string: NSAttributedString, at origin: CGPoint,
+                                         alpha: CGFloat, glowBlur: CGFloat, theme: Theme,
+                                         preset: AppearancePreset,
+                                         mask makeMask: (NSAttributedString, CGSize, CGFloat) -> CGImage?) {
         guard string.length > 0 else { return }
         let size = string.size()
         let scale = max(1, abs(ctx.userSpaceToDeviceSpaceTransform.a))
@@ -2374,7 +2534,7 @@ class PickleballScreensaverView: ScreenSaverView {
         // Three stops sit at 0 / 45 / 100 %, as in the site's CSS gradient.
         let locations: [CGFloat] = stops.count == 3 ? [0, 0.45, 1]
             : stops.indices.map { CGFloat($0) / CGFloat(max(1, stops.count - 1)) }
-        guard stops.count >= 2, let mask = gradientTextMask(string, size: size, scale: scale),
+        guard stops.count >= 2, let mask = makeMask(string, size, scale),
               let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
                                         colors: stops as CFArray, locations: locations) else {
             string.draw(at: origin)
@@ -2386,7 +2546,7 @@ class PickleballScreensaverView: ScreenSaverView {
         ctx.setAlpha(alpha)
         if let glow = theme.clockGlow {
             ctx.setShadow(offset: .zero, blur: glowBlur, color: glow)
-        } else if appearancePreset != .inkPaper {
+        } else if preset != .inkPaper {
             ctx.setShadow(offset: CGSize(width: 0, height: -glowBlur * 0.12), blur: glowBlur * 0.5,
                           color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.60))
         }
@@ -2867,11 +3027,11 @@ class PickleballScreensaverView: ScreenSaverView {
 
     // MARK: - Helpers
 
-    private func line(_ ctx: CGContext, from a: CGPoint, to b: CGPoint) {
+    private static func line(_ ctx: CGContext, from a: CGPoint, to b: CGPoint) {
         ctx.move(to: a); ctx.addLine(to: b); ctx.strokePath()
     }
 
-    private func fillQuad(_ ctx: CGContext, _ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint, color: CGColor) {
+    private static func fillQuad(_ ctx: CGContext, _ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint, color: CGColor) {
         let p = CGMutablePath()
         p.move(to: a); p.addLine(to: b); p.addLine(to: c); p.addLine(to: d); p.closeSubpath()
         ctx.setFillColor(color)
@@ -2879,7 +3039,7 @@ class PickleballScreensaverView: ScreenSaverView {
         ctx.fillPath()
     }
 
-    private func strokeQuad(_ ctx: CGContext, _ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint) {
+    private static func strokeQuad(_ ctx: CGContext, _ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint) {
         let p = CGMutablePath()
         p.move(to: a); p.addLine(to: b); p.addLine(to: c); p.addLine(to: d); p.closeSubpath()
         ctx.addPath(p)
