@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import Photos
 import ServiceManagement
 
@@ -7,6 +8,9 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         static let album = "AlbumIdentifier"
         static let configuredLoginItem = "ConfiguredLoginItem"
         static let folderAccessGranted = "FolderAccessGranted"
+        /// Set just before the helper relaunches itself to ask for folder
+        /// access again, so it relaunches at most once per request.
+        static let relaunchedForFolderAccess = "RelaunchedForFolderAccess"
     }
 
     private static let photosPrivacyURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")!
@@ -48,6 +52,9 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         periodicTimer = Timer.scheduledTimer(timeInterval: Self.periodicSync, target: self,
                                              selector: #selector(syncNow(_:)), userInfo: nil, repeats: true)
 
+        let relaunched = defaults.bool(forKey: Keys.relaunchedForFolderAccess)
+        defaults.removeObject(forKey: Keys.relaunchedForFolderAccess)
+
         // Ask for both permissions up front: Photos first, then the
         // screensaver's folder, so neither prompt surprises a later sync.
         switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
@@ -58,8 +65,16 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             startObservingIfAuthorized()
             // Come to the front only until folder access has worked once, so
             // a first prompt isn't hidden but logins stay quiet afterwards.
-            checkFolderAccess(prompting: !defaults.bool(forKey: Keys.folderAccessGranted)) { [weak self] in
-                self?.sync()
+            checkFolderAccess(prompting: relaunched || !defaults.bool(forKey: Keys.folderAccessGranted)) { [weak self] in
+                guard let self else { return }
+                if relaunched, self.folderAccess == .denied {
+                    // A fresh process was refused too: macOS didn't ask.
+                    HelperLog.folder.error("Folder access denied after relaunch without a prompt")
+                    self.statusText = Self.noPromptMessage
+                    self.showMenu()
+                    return
+                }
+                self.sync()
             }
         }
     }
@@ -117,31 +132,74 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         if access == .granted { defaults.set(true, forKey: Keys.folderAccessGranted) }
     }
 
+    static let noPromptMessage = "macOS didn't ask about data from other apps. Quit Pickleball Photos, reopen it from Applications, and choose Allow."
+
     /// macOS remembers a denied "access data from other apps" answer and
     /// System Settings has no switch for it. Reset only this app's answer
-    /// for that one permission, then ask again.
+    /// for that one permission, then ask again. macOS may not ask a process
+    /// it has already refused, so if the retry is still denied, relaunch once
+    /// and let the new process make the first access.
     @objc private func allowFolderAccess(_ sender: Any?) {
+        let resetFailure = Self.resetAppDataPermission()
+        if let resetFailure {
+            HelperLog.folder.error("tccutil reset failed: \(resetFailure, privacy: .public)")
+            statusText = "Couldn't reset the folder permission: \(resetFailure)"
+        } else {
+            statusText = "Waiting for macOS to ask about access…"
+        }
+        folderAccess = nil
+        checkFolderAccess(prompting: true) { [weak self] in
+            guard let self else { return }
+            guard self.folderAccess == .denied else {
+                self.sync()
+                return
+            }
+            // Without a reset, a relaunch would be refused the same way.
+            if resetFailure != nil { return }
+            HelperLog.folder.notice("Folder access still denied after reset; relaunching to ask again")
+            self.relaunch()
+        }
+    }
+
+    /// Runs `tccutil reset SystemPolicyAppData` for this app only. Returns
+    /// nil on success, otherwise what went wrong.
+    private static func resetAppDataPermission() -> String? {
         let reset = Process()
         reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
         reset.arguments = ["reset", "SystemPolicyAppData", PhotosBridge.helperBundleIdentifier]
+        let errors = Pipe()
         reset.standardOutput = FileHandle.nullDevice
-        reset.standardError = FileHandle.nullDevice
+        reset.standardError = errors
         do {
             try reset.run()
-            reset.waitUntilExit()
         } catch {
-            // Still try again below; macOS may ask anyway.
+            return error.localizedDescription
         }
-        folderAccess = nil
-        statusText = "Waiting for macOS to ask about access…"
-        checkFolderAccess(prompting: true) { [weak self] in
-            guard let self else { return }
-            if self.folderAccess == .denied {
-                self.statusText = "Choose Allow when macOS asks about data from other apps. If it doesn't ask, quit and reopen Pickleball Photos."
-            } else {
-                self.sync()
-            }
+        let output = errors.fileHandleForReading.readDataToEndOfFile()
+        reset.waitUntilExit()
+        guard reset.terminationStatus != 0 else { return nil }
+        let message = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return message.isEmpty ? "tccutil exited with status \(reset.terminationStatus)" : message
+    }
+
+    /// Quits and reopens the helper (once per request), so a new process
+    /// makes the first access to the screensaver's folder.
+    private func relaunch() {
+        defaults.set(true, forKey: Keys.relaunchedForFolderAccess)
+        defaults.synchronize()
+        let opener = Process()
+        opener.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // Wait for this process to exit, so `open` launches a new one.
+        opener.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$0\"",
+                            Bundle.main.bundleURL.path, String(ProcessInfo.processInfo.processIdentifier)]
+        do {
+            try opener.run()
+        } catch {
+            defaults.removeObject(forKey: Keys.relaunchedForFolderAccess)
+            statusText = Self.noPromptMessage
+            return
         }
+        NSApp.terminate(nil)
     }
 
     private func startObservingIfAuthorized() {

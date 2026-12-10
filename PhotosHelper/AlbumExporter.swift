@@ -1,8 +1,14 @@
 import AppKit
 import CryptoKit
 import ImageIO
+import OSLog
 import Photos
 import UniformTypeIdentifiers
+
+/// `log stream --predicate 'subsystem == "com.pickleball.screensaver.photos-helper"'`
+enum HelperLog {
+    static let folder = Logger(subsystem: PhotosBridge.helperBundleIdentifier, category: "folder")
+}
 
 struct PhotosAlbum: Equatable {
     let identifier: String
@@ -122,6 +128,8 @@ final class AlbumExporter {
             try fileManager.removeItem(at: probe)
             return .granted
         } catch {
+            let nsError = error as NSError
+            HelperLog.folder.error("Folder probe failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public): \(nsError.localizedDescription, privacy: .public)")
             return PhotosBridge.isPermissionError(error) ? .denied : .failed(error.localizedDescription)
         }
     }

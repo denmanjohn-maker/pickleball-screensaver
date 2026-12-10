@@ -124,6 +124,8 @@ install-helper: $(HELPER_STAMP)
 	cp -R "$(HELPER_APP)" "$(HELPER_INSTALL_DIR)/"
 	open "$(HELPER_INSTALL_DIR)/$(HELPER_NAME).app"
 	@echo "Installed $(HELPER_INSTALL_DIR)/$(HELPER_NAME).app"
+	@echo "note: this copy is ad-hoc signed; if macOS never asks about data from other apps,"
+	@echo "note: install a Developer ID signed build (make pkg SIGN_ID=...)."
 
 uninstall:
 	rm -rf $(INSTALL_DIR)/$(BUNDLE)
@@ -149,6 +151,8 @@ endif
 # /Applications and is an opt-out choice in Installer's Customize pane.
 pkg: $(BUNDLE) $(HELPER_STAMP)
 ifeq ($(SIGN_ID),-)
+	@echo "warning: ad-hoc signing (SIGN_ID=-). macOS may never show Pickleball Photos'"
+	@echo "warning: 'access data from other apps' prompt; pass SIGN_ID=\"Developer ID Application: ...\"."
 	codesign --force --sign - "$(BUNDLE)"
 	codesign --force --sign - --entitlements $(HELPER_ENTITLEMENTS) "$(HELPER_APP)"
 else

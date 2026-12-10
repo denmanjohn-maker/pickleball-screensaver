@@ -276,7 +276,12 @@ at launch and listed in its menu's Permissions section: Photos, and macOS 14+ Ap
 Data protection ("access data from other apps") for writing into the host's
 container. A denied App Data answer has no System Settings switch, so **Allow
 Access to Screen Saver Folder…** runs `tccutil reset SystemPolicyAppData` for the
-helper's bundle id only and asks again; never require Full Disk Access. `PickleballScreensaver/PhotosBridge.swift` is
+helper's bundle id only (reporting a failed reset in the menu) and asks again; if the
+retry is still refused it relaunches the helper once (`RelaunchedForFolderAccess`),
+since macOS may not ask a process it already refused. Folder probe failures and resets
+are logged under subsystem `com.pickleball.screensaver.photos-helper`. Ad-hoc signed
+builds (`SIGN_ID=-`) may never get the App Data prompt; ship with a Developer ID
+`SIGN_ID`. Never require Full Disk Access. `PickleballScreensaver/PhotosBridge.swift` is
 compiled into both targets. It holds the paths, the manifest format (written
 last, atomically) and `isHelperInstalled`. The saver offers the Photos source
 only when the helper is installed. A saved Photos choice plays as online photos
