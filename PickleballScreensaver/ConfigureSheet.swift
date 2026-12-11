@@ -44,6 +44,7 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         "Off: on a large display, a Mac that can't keep 60 fps draws the moving court at a lower resolution. Text stays sharp.")
     private let pictureSourcePopup = NSPopUpButton()
     private let photosOpenHelperButton = NSButton(title: "Open Pickleball Photos", target: nil, action: nil)
+    private let photosFolderButton = NSButton(title: "Choose Pickleball Photos Folder…", target: nil, action: nil)
     private let folderChooseButton = NSButton(title: "Choose Folder…", target: nil, action: nil)
     private let photosStatusLabel = NSTextField(wrappingLabelWithString: "")
     private let weatherCheck = NSButton(checkboxWithTitle: "Show weather", target: nil, action: nil)
@@ -158,6 +159,8 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         pictureSourcePopup.action = #selector(pictureSourceChanged(_:))
         photosOpenHelperButton.target = self
         photosOpenHelperButton.action = #selector(openPhotosHelper(_:))
+        photosFolderButton.target = self
+        photosFolderButton.action = #selector(choosePhotosFolder(_:))
         folderChooseButton.target = self
         folderChooseButton.action = #selector(choosePictureFolder(_:))
         photosStatusLabel.textColor = .secondaryLabelColor
@@ -225,6 +228,7 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
             indent(fullResolutionHintLabel),
             indent(hstack([NSTextField(labelWithString: "Picture Reveal:"), pictureSourcePopup])),
             indent(photosOpenHelperButton),
+            indent(photosFolderButton),
             indent(folderChooseButton),
             indent(photosStatusLabel),
             extrasHeader,
@@ -340,8 +344,10 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
         tournamentsWindowPopup.isEnabled = weatherOn && tournamentsCheck.state == .on
         let photosOn = pictureSourcePopup.indexOfSelectedItem == pictureSources.firstIndex(of: .photos)
         photosOpenHelperButton.isEnabled = photosOn
-        // Without the helper, the Photos source and its button aren't offered at all.
+        photosFolderButton.isEnabled = photosOn
+        // Without the helper, the Photos source and its buttons aren't offered at all.
         photosOpenHelperButton.superview?.isHidden = !pictureSources.contains(.photos)
+        photosFolderButton.superview?.isHidden = !pictureSources.contains(.photos)
         let folderOn = pictureSourcePopup.indexOfSelectedItem == pictureSources.firstIndex(of: .folder)
         folderChooseButton.isEnabled = folderOn
     }
@@ -392,6 +398,35 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
                     relativeTo: nil
                 )
                 self.photosStatusLabel.stringValue = "Using \(url.lastPathComponent). Photos are not copied or uploaded."
+            } catch {
+                self.photosStatusLabel.stringValue = "Could not remember access to that folder: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// The sandboxed screensaver can read the helper's export folder only
+    /// once the user picks it here; the bookmark keeps that access.
+    @objc private func choosePhotosFolder(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Choose the Pickleball Photos folder in your Pictures folder."
+        panel.directoryURL = PhotosBridge.exportDirectory()
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            guard PhotosBridge.isExportFolder(url) else {
+                self.photosStatusLabel.stringValue = "That folder has no Pickleball Photos export. Choose an album in Pickleball Photos, then choose its folder (Pictures › Pickleball Photos)."
+                return
+            }
+            do {
+                self.pictureSettings.photosFolderBookmark = try url.bookmarkData(
+                    options: .withSecurityScope,
+                    includingResourceValuesForKeys: nil,
+                    relativeTo: nil
+                )
+                self.showPhotosHelperStatus()
             } catch {
                 self.photosStatusLabel.stringValue = "Could not remember access to that folder: \(error.localizedDescription)"
             }
@@ -493,9 +528,22 @@ final class ConfigureSheetController: NSObject, NSTextFieldDelegate {
     }
 
     private func showPhotosHelperStatus() {
-        photosStatusLabel.stringValue = PhotosBridge.loadManifest()?.summary
-            ?? "Open Pickleball Photos, grant Photos access, and choose an album from its menu bar icon."
+        photosStatusLabel.stringValue = photosManifest()?.summary
+            ?? (pictureSettings.photosFolderBookmark == nil
+                ? "Open Pickleball Photos and choose an album from its menu bar icon, then click Choose Pickleball Photos Folder…."
+                : "Open Pickleball Photos and choose an album from its menu bar icon.")
         updateEnabledState()
+    }
+
+    /// The export manifest, from the chosen folder or else the pre-2.9 export.
+    private func photosManifest() -> PhotosBridgeManifest? {
+        if let bookmark = pictureSettings.photosFolderBookmark,
+           let url = HelperPictureProvider.resolve(bookmark: bookmark) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let manifest = PhotosBridge.loadManifest(from: url) { return manifest }
+        }
+        return PhotosBridge.loadManifest(from: PhotosBridge.legacyBridgeDirectory())
     }
 
     private func refreshPictureStatus() {

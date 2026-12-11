@@ -550,9 +550,15 @@ class PickleballScreensaverView: ScreenSaverView {
             // Album photos come from the Pickleball Photos helper. Without it
             // the source isn't offered, and a saved choice falls back to online
             // photos until the helper is installed again.
-            pictureProvider = PhotosBridge.isHelperInstalled()
-                ? HelperPictureProvider()
-                : PictureProvider()
+            // It exports to a folder chosen once in Options; until then, read
+            // the pre-2.9 export in the host's container, if there is one.
+            if PhotosBridge.isHelperInstalled() {
+                pictureProvider = pictureSettings.photosFolderBookmark.flatMap {
+                    HelperPictureProvider(bookmark: $0)
+                } ?? HelperPictureProvider(directory: PhotosBridge.legacyBridgeDirectory())
+            } else {
+                pictureProvider = PictureProvider()
+            }
         case .folder:
             pictureProvider = pictureSettings.folderBookmark.flatMap {
                 FolderPictureProvider(bookmark: $0)

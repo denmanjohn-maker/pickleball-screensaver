@@ -35,6 +35,8 @@ HELPER_ENTITLEMENTS = PhotosHelper/PhotosHelper.entitlements
 HELPER_ARCH_BINS = $(foreach arch,$(ARCHS),$(BUILD_DIR)/helper-$(arch)/PickleballPhotos)
 HELPER_PKG_ID  = com.pickleball.screensaver.photos-helper.pkg
 HELPER_INSTALL_DIR = /Applications
+# Where the helper exports album photos (and where helpers before 2.9 did).
+EXPORT_DIR     = $(HOME)/Pictures/$(HELPER_NAME)
 BRIDGE_DIR     = $(HOME)/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Application Support/$(HELPER_NAME)
 DIST_ZIP   = PickleballScreensaver-$(VERSION).zip
 # Override for notarized releases, e.g. make dist SIGN_ID="Developer ID Application: Your Name (TEAMID)"
@@ -124,13 +126,11 @@ install-helper: $(HELPER_STAMP)
 	cp -R "$(HELPER_APP)" "$(HELPER_INSTALL_DIR)/"
 	open "$(HELPER_INSTALL_DIR)/$(HELPER_NAME).app"
 	@echo "Installed $(HELPER_INSTALL_DIR)/$(HELPER_NAME).app"
-	@echo "note: this copy is ad-hoc signed; if macOS never asks about data from other apps,"
-	@echo "note: install a Developer ID signed build (make pkg SIGN_ID=...)."
 
 uninstall:
 	rm -rf $(INSTALL_DIR)/$(BUNDLE)
 	-pkill -x "$(HELPER_NAME)"
-	rm -rf "$(HELPER_INSTALL_DIR)/$(HELPER_NAME).app" "$(BRIDGE_DIR)"
+	rm -rf "$(HELPER_INSTALL_DIR)/$(HELPER_NAME).app" "$(EXPORT_DIR)" "$(BRIDGE_DIR)"
 	@echo "Uninstalled."
 
 # Sign and zip the bundle for distribution. Ad-hoc signed by default;
@@ -151,8 +151,6 @@ endif
 # /Applications and is an opt-out choice in Installer's Customize pane.
 pkg: $(BUNDLE) $(HELPER_STAMP)
 ifeq ($(SIGN_ID),-)
-	@echo "warning: ad-hoc signing (SIGN_ID=-). macOS may never show Pickleball Photos'"
-	@echo "warning: 'access data from other apps' prompt; pass SIGN_ID=\"Developer ID Application: ...\"."
 	codesign --force --sign - "$(BUNDLE)"
 	codesign --force --sign - --entitlements $(HELPER_ENTITLEMENTS) "$(HELPER_APP)"
 else

@@ -154,10 +154,41 @@ final class HelperPictureProvider: PictureProviding {
     private var nextManifestCheck: TimeInterval = 0
     private var clearRequested = false
 
-    init(directory: URL = PhotosBridge.bridgeDirectory(),
+    /// Set while this provider holds a security-scoped grant to `directory`.
+    private let scoped: Bool
+
+    /// A directory this process can already read: tests, and the pre-2.9
+    /// export inside the screensaver host's container.
+    init(directory: URL,
          pollInterval: TimeInterval = HelperPictureProvider.manifestPollInterval) {
         self.directory = directory
         self.pollInterval = pollInterval
+        scoped = false
+    }
+
+    /// The export folder the user chose in Options, reopened from its
+    /// security-scoped bookmark. Nil if the bookmark no longer resolves.
+    init?(bookmark: Data,
+          pollInterval: TimeInterval = HelperPictureProvider.manifestPollInterval) {
+        guard let url = Self.resolve(bookmark: bookmark) else { return nil }
+        directory = url
+        self.pollInterval = pollInterval
+        scoped = url.startAccessingSecurityScopedResource()
+    }
+
+    deinit {
+        if scoped { directory.stopAccessingSecurityScopedResource() }
+    }
+
+    static func resolve(bookmark: Data) -> URL? {
+        var stale = false
+        guard let url = try? URL(
+            resolvingBookmarkData: bookmark,
+            options: [.withSecurityScope],
+            relativeTo: nil,
+            bookmarkDataIsStale: &stale
+        ), url.hasDirectoryPath else { return nil }
+        return url
     }
 
     func takeClearRequest() -> Bool {

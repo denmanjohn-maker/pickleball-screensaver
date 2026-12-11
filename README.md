@@ -124,9 +124,12 @@ Albums go through **Pickleball Photos** instead: a small menu bar app that the
 installer adds by default (uncheck it under **Customize** to skip it). It asks
 for Photos access, lets you choose an album from its menu, and keeps up to 500
 of the album's newest photos as resized JPEGs (location and other metadata
-removed) in the screen saver's own container. It re-syncs when the album
-changes. Nothing is uploaded. Without the helper, Options doesn't offer the
-Photos source.
+removed) in **Pictures › Pickleball Photos**. It re-syncs when the album
+changes. Nothing is uploaded. The screen saver can't read that folder until you
+choose it once: in the screen saver's **Options…**, set **Picture Reveal** to
+the Photos album source and click **Choose Pickleball Photos Folder…**. Photos
+access is the only permission the helper needs (no Full Disk Access). Without
+the helper, Options doesn't offer the Photos source.
 
 For local testing, `make install-helper` builds the helper, copies it to
 `/Applications`, and opens it.

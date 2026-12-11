@@ -268,20 +268,18 @@ Privacy & Security → Photos. `PhotosHelper/` is a separate `LSUIElement` menu 
 app (`com.pickleball.screensaver.photos-helper`, installed to `/Applications` by
 the pkg's opt-out choice). It asks for Photos access, lets the user pick an album,
 and `AlbumExporter` writes up to 500 of the album's newest images as metadata-free
-2048 px JPEGs (hashed names) plus `manifest.json` into the host's container:
-`~/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Application Support/Pickleball Photos/`.
+2048 px JPEGs (hashed names) plus `manifest.json` to `~/Pictures/Pickleball Photos/`
+(`PhotosBridge.exportDirectory`).
 It re-syncs on `PHPhotoLibraryChangeObserver` changes and registers itself as a
-login item (`SMAppService`). It needs exactly two permissions, requested up front
-at launch and listed in its menu's Permissions section: Photos, and macOS 14+ App
-Data protection ("access data from other apps") for writing into the host's
-container. A denied App Data answer has no System Settings switch, so **Allow
-Access to Screen Saver Folder…** runs `tccutil reset SystemPolicyAppData` for the
-helper's bundle id only (reporting a failed reset in the menu) and asks again; if the
-retry is still refused it relaunches the helper once (`RelaunchedForFolderAccess`),
-since macOS may not ask a process it already refused. Folder probe failures and resets
-are logged under subsystem `com.pickleball.screensaver.photos-helper`. Ad-hoc signed
-builds (`SIGN_ID=-`) may never get the App Data prompt; ship with a Developer ID
-`SIGN_ID`. Never require Full Disk Access. `PickleballScreensaver/PhotosBridge.swift` is
+login item (`SMAppService`). Photos is its only permission. Helpers before 2.9
+wrote into the screensaver host's container, but macOS never offers its "access data
+from other apps" prompt for that Apple app's container (only Full Disk Access unlocks
+it), so never write there or require Full Disk Access. `~/Pictures` needs no grant;
+the sandboxed saver reads the export through a security-scoped bookmark the user makes
+once in Options (**Choose Pickleball Photos Folder…**, `PictureSettings.photosFolderBookmark`,
+`HelperPictureProvider.init?(bookmark:)`), and falls back to reading the old container
+export (`legacyBridgeDirectory`) until then. Export write failures are logged under
+subsystem `com.pickleball.screensaver.photos-helper`. `PickleballScreensaver/PhotosBridge.swift` is
 compiled into both targets. It holds the paths, the manifest format (written
 last, atomically) and `isHelperInstalled`. The saver offers the Photos source
 only when the helper is installed. A saved Photos choice plays as online photos

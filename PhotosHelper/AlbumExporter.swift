@@ -15,8 +15,8 @@ struct PhotosAlbum: Equatable {
     let title: String
 }
 
-/// Exports the chosen album as resized JPEGs into the screensaver host's
-/// container (see `PhotosBridge`). Writing is idempotent: files already there
+/// Exports the chosen album as resized JPEGs into
+/// `~/Pictures/Pickleball Photos` (see `PhotosBridge`). Writing is idempotent: files already there
 /// are kept, files that left the album are deleted, and the manifest is
 /// written last, atomically, so the saver never lists a file that isn't
 /// there yet.
@@ -27,21 +27,9 @@ final class AlbumExporter {
         case noAlbum
         case albumMissing
         case empty
-        /// The screensaver host hasn't run yet, so its container doesn't exist.
-        case containerMissing
-        /// macOS refused access to the screensaver's folder ("access data
-        /// from other apps" was denied or never answered).
+        /// The export folder refused writes (permissions changed by hand).
         case folderAccessDenied
         case writeFailed(String)
-    }
-
-    /// Whether the helper can write to the screensaver host's folder.
-    enum FolderAccess: Equatable {
-        case granted
-        case denied
-        /// The screensaver host hasn't run yet, so its container doesn't exist.
-        case containerMissing
-        case failed(String)
     }
 
     private let queue = DispatchQueue(label: "com.pickleball.screensaver.photos-helper.export", qos: .utility)
@@ -99,39 +87,28 @@ final class AlbumExporter {
         }
     }
 
-    /// Checks write access to the screensaver's folder in the background.
-    /// The first check is what makes macOS ask "access data from other apps",
-    /// so call it while the app is active. Call on the main thread.
-    func checkFolderAccess(completion: @escaping (FolderAccess) -> Void) {
-        queue.async {
-            let access = Self.probeFolderAccess()
-            DispatchQueue.main.async { completion(access) }
-        }
-    }
-
     // MARK: - Export (runs on `queue`)
 
-    /// Creates the bridge folder and writes and removes a small file in it.
-    private static func probeFolderAccess() -> FolderAccess {
+    /// Creates the export folder and writes and removes a small file in it.
+    /// Nil when the folder is writable, else why not.
+    private static func prepareFolder(_ directory: URL) -> Outcome? {
         let fileManager = FileManager.default
-        // Creating the container ourselves would leave macOS unable to set it
-        // up for the host, so wait until the screensaver has run once.
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: PhotosBridge.containerDataDirectory().path, isDirectory: &isDirectory),
-              isDirectory.boolValue else { return .containerMissing }
-        let directory = PhotosBridge.bridgeDirectory()
         // Hidden `.tmp` name, so `removeStaleFiles` cleans up a leftover.
         let probe = directory.appendingPathComponent(".access-probe.tmp", isDirectory: false)
         do {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
             try Data().write(to: probe)
             try fileManager.removeItem(at: probe)
-            return .granted
+            return nil
         } catch {
             let nsError = error as NSError
-            HelperLog.folder.error("Folder probe failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public): \(nsError.localizedDescription, privacy: .public)")
-            return PhotosBridge.isPermissionError(error) ? .denied : .failed(error.localizedDescription)
+            HelperLog.folder.error("Export folder not writable: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public): \(nsError.localizedDescription, privacy: .public)")
+            return failure(error)
         }
+    }
+
+    private static func isWritable(_ directory: URL) -> Bool {
+        FileManager.default.isWritableFile(atPath: directory.path)
     }
 
     private static func failure(_ error: Error) -> Outcome {
@@ -140,13 +117,8 @@ final class AlbumExporter {
 
     private func export(albumIdentifier: String?) -> Outcome {
         let fileManager = FileManager.default
-        switch Self.probeFolderAccess() {
-        case .granted: break
-        case .denied: return .folderAccessDenied
-        case .containerMissing: return .containerMissing
-        case .failed(let message): return .writeFailed(message)
-        }
-        let directory = PhotosBridge.bridgeDirectory()
+        let directory = PhotosBridge.exportDirectory()
+        if let problem = Self.prepareFolder(directory) { return problem }
 
         guard Self.isAuthorized() else {
             return finish(.noAccess, files: [], album: nil, in: directory)
@@ -222,8 +194,8 @@ final class AlbumExporter {
             temp as CFURL, UTType.jpeg.identifier as CFString, 1, nil
         ) else {
             // ImageIO reports no error; check whether access was withdrawn.
-            if Self.probeFolderAccess() == .denied { return .failure(.folderAccessDenied) }
-            return .failure(.writeFailed("Could not write to the screensaver's folder."))
+            if !Self.isWritable(url.deletingLastPathComponent()) { return .failure(.folderAccessDenied) }
+            return .failure(.writeFailed("Could not write to the Pickleball Photos folder."))
         }
         CGImageDestinationAddImage(destination, image, [
             kCGImageDestinationLossyCompressionQuality: 0.85,
@@ -231,8 +203,8 @@ final class AlbumExporter {
         guard CGImageDestinationFinalize(destination) else {
             try? FileManager.default.removeItem(at: temp)
             // As above: a refusal only if the folder itself is no longer writable.
-            if Self.probeFolderAccess() == .denied { return .failure(.folderAccessDenied) }
-            return .failure(.writeFailed("Could not write to the screensaver's folder."))
+            if !Self.isWritable(url.deletingLastPathComponent()) { return .failure(.folderAccessDenied) }
+            return .failure(.writeFailed("Could not write to the Pickleball Photos folder."))
         }
         do {
             try FileManager.default.moveItem(at: temp, to: url)

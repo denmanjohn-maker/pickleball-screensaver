@@ -112,9 +112,10 @@ laid out by `installer/Distribution.xml`) with two choices:
 
 The helper exists because a `.saver` runs inside Apple's `legacyScreenSaver`
 host, and Photos privacy checks that host, so the screen saver can't be granted
-Photos access itself. The helper exports the chosen album into the host's
-container, and the saver only offers the Photos source when the helper is
-installed. It is signed with the hardened runtime and the
+Photos access itself. The helper exports the chosen album to
+`~/Pictures/Pickleball Photos`, the user chooses that folder once in the saver's
+Options (a security-scoped bookmark, since the host is sandboxed), and the saver
+only offers the Photos source when the helper is installed. It is signed with the hardened runtime and the
 `com.apple.security.personal-information.photos-library` entitlement
 (`PhotosHelper/PhotosHelper.entitlements`). The pkg is then wrapped in
 `PickleballScreensaver-<version>.dmg`, whose notarization covers both bundles.
@@ -130,14 +131,12 @@ you don't need the disk image.
    **Installation Type** step lists Pickleball Photos; uncheck it to skip
    Photos album support.
 3. Open **System Settings → Screen Saver** and select it.
-4. If Pickleball Photos was installed, it asks for its two permissions on
-   first launch: Photos access, then (macOS 14+) "access data from other
-   apps", which covers only the screen saver's folder. Allow both, then choose
-   an album from its menu bar icon. The menu's **Permissions** section shows
-   both; if folder access was denied or missed, choose **Allow Access to Screen
-   Saver Folder…** and macOS asks again. Full Disk Access is not needed.
-   In the screen saver's **Options…**, set **Picture Reveal** to
-   **Photos album (via Pickleball Photos)**.
+4. If Pickleball Photos was installed, it asks for Photos access on first
+   launch (its only permission; Full Disk Access is not needed). Allow it, then
+   choose an album from its menu bar icon; the photos appear in **Pictures ›
+   Pickleball Photos**. In the screen saver's **Options…**, set **Picture
+   Reveal** to **Photos album (via Pickleball Photos)** and click **Choose
+   Pickleball Photos Folder…**, then choose that folder (the panel opens there).
 
 ### Signing the pkg itself
 

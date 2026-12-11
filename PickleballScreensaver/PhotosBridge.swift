@@ -8,13 +8,15 @@ import Darwin
 /// and Photos privacy (TCC) checks that host, not this bundle, so the saver
 /// can never be granted Photos access itself. The helper is an ordinary app
 /// that users can grant access to. It exports resized, metadata-free JPEGs of
-/// the chosen album into the host's own container, which the sandboxed saver
-/// can read. It writes `manifest.json` last, after every listed image is in place.
+/// the chosen album into `~/Pictures/Pickleball Photos`, writing
+/// `manifest.json` last, after every listed image is in place.
 ///
-/// That container belongs to another app, so on macOS 14 and later App Data
-/// protection asks once whether Pickleball Photos may "access data from other
-/// apps". That narrow grant is the only extra permission the helper needs
-/// besides Photos; Full Disk Access is not required.
+/// `~/Pictures` isn't a protected folder, so the helper needs only Photos
+/// access. The sandboxed saver can't read it on its own: the user chooses the
+/// folder once in Options, and the saver keeps a security-scoped bookmark,
+/// like the Local photo folder source. (Writing into the host's container
+/// instead needs Full Disk Access: macOS doesn't offer its "access data from
+/// other apps" prompt for that Apple app's container.)
 enum PhotosBridge {
     static let helperBundleIdentifier = "com.pickleball.screensaver.photos-helper"
     static let helperAppName = "Pickleball Photos"
@@ -36,18 +38,25 @@ enum PhotosBridge {
         return FileManager.default.homeDirectoryForCurrentUser
     }
 
-    /// The host's container data folder. macOS creates it the first time the
-    /// screensaver host runs. The helper must never create it itself.
-    static func containerDataDirectory(home: URL = realHomeDirectory) -> URL {
-        home.appendingPathComponent("Library/Containers", isDirectory: true)
-            .appendingPathComponent(hostContainerIdentifier, isDirectory: true)
-            .appendingPathComponent("Data", isDirectory: true)
+    /// The folder the helper exports to and the user chooses in Options.
+    static func exportDirectory(home: URL = realHomeDirectory) -> URL {
+        home.appendingPathComponent("Pictures", isDirectory: true)
+            .appendingPathComponent(helperAppName, isDirectory: true)
     }
 
-    static func bridgeDirectory(home: URL = realHomeDirectory) -> URL {
-        containerDataDirectory(home: home)
-            .appendingPathComponent("Library/Application Support", isDirectory: true)
+    /// Where helpers before 2.9 exported: inside the screensaver host's
+    /// container, which the saver can read without a bookmark. Read only, as
+    /// a fallback until the user chooses the export folder in Options.
+    static func legacyBridgeDirectory(home: URL = realHomeDirectory) -> URL {
+        home.appendingPathComponent("Library/Containers", isDirectory: true)
+            .appendingPathComponent(hostContainerIdentifier, isDirectory: true)
+            .appendingPathComponent("Data/Library/Application Support", isDirectory: true)
             .appendingPathComponent(helperAppName, isDirectory: true)
+    }
+
+    /// Whether `directory` holds a helper export (a readable manifest).
+    static func isExportFolder(_ directory: URL) -> Bool {
+        loadManifest(from: directory) != nil
     }
 
     /// Whether the helper app is installed. The Photos picture source is
@@ -59,14 +68,14 @@ enum PhotosBridge {
         return FileManager.default.fileExists(atPath: helperInstallPath)
     }
 
-    static func loadManifest(from directory: URL = bridgeDirectory()) -> PhotosBridgeManifest? {
+    static func loadManifest(from directory: URL) -> PhotosBridgeManifest? {
         let url = directory.appendingPathComponent(manifestFileName, isDirectory: false)
         guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]),
               data.count <= 1_048_576 else { return nil }
         return PhotosBridgeManifest.decode(data)
     }
 
-    /// Whether a file error means macOS refused access (App Data protection or
+    /// Whether a file error means macOS refused access (privacy protection or
     /// file permissions), as opposed to a full disk or a missing file.
     static func isPermissionError(_ error: Error) -> Bool {
         let nsError = error as NSError

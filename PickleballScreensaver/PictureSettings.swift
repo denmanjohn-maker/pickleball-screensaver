@@ -24,6 +24,8 @@ enum PictureSource: String, CaseIterable {
 struct PictureSettings: Equatable {
     var source = PictureSource.online.rawValue
     var folderBookmark: Data?
+    /// The Pickleball Photos export folder, chosen in Options for the Photos source.
+    var photosFolderBookmark: Data?
 
     var pictureSource: PictureSource {
         PictureSource(rawValue: source) ?? .online
@@ -39,6 +41,7 @@ struct PictureSettings: Equatable {
         settings.source = PictureSource(rawValue: defaults.string(forKey: "PictureSource") ?? "")?.rawValue
             ?? PictureSource.online.rawValue
         settings.folderBookmark = defaults.data(forKey: "PictureFolderBookmark")
+        settings.photosFolderBookmark = defaults.data(forKey: "PicturePhotosFolderBookmark")
         return settings
     }
 
@@ -51,6 +54,11 @@ struct PictureSettings: Equatable {
             defaults.set(folderBookmark, forKey: "PictureFolderBookmark")
         } else {
             defaults.removeObject(forKey: "PictureFolderBookmark")
+        }
+        if let photosFolderBookmark {
+            defaults.set(photosFolderBookmark, forKey: "PicturePhotosFolderBookmark")
+        } else {
+            defaults.removeObject(forKey: "PicturePhotosFolderBookmark")
         }
         defaults.synchronize()
     }

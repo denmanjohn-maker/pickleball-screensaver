@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.8</string>
+	<string>2.9</string>
 	<key>CFBundleVersion</key>
-	<string>16</string>
+	<string>17</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
@@ -29,7 +29,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Pickleball Photos shares the one album you choose with Pickleball Screensaver's Picture Reveal. It saves resized copies, with location and other metadata removed, where only the screensaver reads them. Nothing is uploaded.</string>
+	<string>Pickleball Photos shares the one album you choose with Pickleball Screensaver's Picture Reveal. It saves resized copies, with location and other metadata removed, in Pictures › Pickleball Photos for the screensaver to read. Nothing is uploaded.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

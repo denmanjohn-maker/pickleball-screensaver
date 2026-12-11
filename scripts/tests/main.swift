@@ -326,7 +326,7 @@ func checkPhotosBridge() {
     future.version = PhotosBridgeManifest.currentVersion + 1
     check(future.encoded().flatMap(PhotosBridgeManifest.decode) == nil, "Unknown manifest version accepted")
     check(PhotosBridgeManifest.decode(Data("{\"version\":1}".utf8)) == nil, "Malformed manifest accepted")
-    // App Data protection denials surface as EPERM, wrapped by Foundation.
+    // Privacy denials surface as EPERM, wrapped by Foundation.
     let eperm = NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
     check(PhotosBridge.isPermissionError(eperm), "EPERM must read as a permission error")
     check(PhotosBridge.isPermissionError(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
@@ -335,9 +335,12 @@ func checkPhotosBridge() {
     check(PhotosBridge.isPermissionError(CocoaError(.fileWriteNoPermission)), "No-permission write error")
     check(!PhotosBridge.isPermissionError(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))),
           "A full disk is not a permission error")
-    check(PhotosBridge.bridgeDirectory(home: URL(fileURLWithPath: "/Users/x")).path
+    check(PhotosBridge.exportDirectory(home: URL(fileURLWithPath: "/Users/x")).path
+          == "/Users/x/Pictures/Pickleball Photos",
+          "The helper must export to Pictures, which needs no extra permission")
+    check(PhotosBridge.legacyBridgeDirectory(home: URL(fileURLWithPath: "/Users/x")).path
           == "/Users/x/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Application Support/Pickleball Photos",
-          "Bridge directory must be inside the screensaver host's container")
+          "The pre-2.9 export must still be read from the screensaver host's container")
 
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("pickleball-bridge-\(UUID().uuidString)", isDirectory: true)
@@ -364,12 +367,25 @@ func checkPhotosBridge() {
     spinMainRunLoop(until: { folder.ready != nil })
     check(folder.takeNext() != nil, "Bridge folder image did not decode")
 
+    check(!PhotosBridge.isExportFolder(directory), "A folder without a manifest is not an export folder")
+
     let helper = HelperPictureProvider(directory: directory)
     helper.updateIfNeeded()
     check(helper.takeNext() == nil && !helper.sourceUnavailable, "Helper provider without a manifest must wait, not give up")
     var ready = manifest
     ready.files = ["a.jpg"]
     try? ready.encoded()?.write(to: directory.appendingPathComponent(PhotosBridge.manifestFileName))
+    check(PhotosBridge.isExportFolder(directory), "A folder with a manifest is an export folder")
+    // The Options folder choice is a security-scoped bookmark.
+    if let bookmark = try? directory.bookmarkData(options: .withSecurityScope) {
+        check(HelperPictureProvider.resolve(bookmark: bookmark)?.resolvingSymlinksInPath().path
+              == directory.resolvingSymlinksInPath().path, "Photos folder bookmark must resolve to its folder")
+        check(HelperPictureProvider(bookmark: bookmark) != nil, "Helper provider must open a bookmarked folder")
+    } else {
+        check(false, "Could not bookmark the Photos test folder")
+    }
+    check(HelperPictureProvider(bookmark: Data("not a bookmark".utf8)) == nil,
+          "An unreadable Photos folder bookmark must fall back")
     let reloaded = HelperPictureProvider(directory: directory, pollInterval: 0)
     var image: CGImage?
     spinMainRunLoop(until: {
